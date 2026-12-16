@@ -1,0 +1,64 @@
+name: 打包秒开文本 (Windows + macOS)
+
+# 触发：手动在 Actions 页点 Run workflow，或推送到 main/master
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+            target: msi
+          - os: macos-latest
+            name: macOS
+            target: dmg
+
+    runs-on: ${{ matrix.os }}
+    name: 打包 ${{ matrix.name }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安装 Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 Rust 编译产物
+        uses: Swatinem/rust-cache@v2
+
+      - name: 安装 pake-cli
+        run: npm install -g pake-cli
+
+      # 打包源在 .github/workflows/app，index.html 已就位
+      # Windows 用系统自带的 msvc 工具链，无需额外安装
+      - name: 打包 Windows MSI
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        working-directory: .github/workflows/app
+        run: pake . --name 秒开文本 --use-local-file --json --targets msi > pake-result.json
+
+      - name: 打包 macOS DMG
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        working-directory: .github/workflows/app
+        run: pake . --name 秒开文本 --use-local-file --json --targets dmg > pake-result.json
+
+      - name: 上传安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: 秒开文本-${{ matrix.name }}
+          path: |
+            .github/workflows/app/*.msi
+            .github/workflows/app/*.dmg
+            .github/workflows/app/pake-result.json
+          if-no-files-found: warn

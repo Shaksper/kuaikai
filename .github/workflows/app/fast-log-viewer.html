@@ -1,0 +1,1504 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>秒开文本</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --panel:#ffffff; --text:#1f2329; --muted:#8a9099;
+    --line:#e5e7eb; --accent:#2563eb; --soft:#eaf1ff; --lnbg:#fafbfc;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none !important}
+  html,body{height:100%;margin:0}
+  body{
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
+    color:var(--text);background:var(--bg);display:flex;flex-direction:column;overflow:hidden;
+  }
+  /* Notepad++ 风格表头：菜单栏 + 图标工具栏 + 文档标签页 */
+  header{flex:none;background:#f0f0f0;border-bottom:1px solid #cfcfcf;white-space:nowrap}
+  #menuBar{display:flex;height:25px;align-items:stretch;padding-left:3px}
+  .menu{position:relative}
+  .menu>span{display:block;padding:4px 9px;font-size:12px;cursor:default}
+  .menu:hover>span,.menu.open>span{background:#dce6f1}
+  .dropdown{display:none;position:absolute;top:100%;left:0;z-index:60;min-width:190px;background:#fff;border:1px solid #a8a8a8;box-shadow:2px 3px 5px rgba(0,0,0,.18);padding:3px 0}
+  .menu.open .dropdown{display:block}
+  .brand{display:flex;align-items:center;gap:6px;flex:none;padding:0 9px 0 5px;color:#1d4ed8;font-weight:700;font-size:12px}
+  .brand svg{width:17px;height:17px;flex:none}
+  .browser-badge{
+    margin-left:auto;display:flex;align-items:center;gap:6px;flex:none;
+    padding:0 10px;font-size:11px;color:#667085;cursor:help;white-space:nowrap;
+  }
+  .browser-badge svg{width:13px;height:13px;color:#4b5563;flex:none}
+  .browser-badge .lb{color:#475467;font-weight:600}
+  .browser-badge .v{color:#667085}
+  @media (max-width:780px){ .browser-badge .v,.brand span{display:none} }
+  .dropdown button{display:flex;justify-content:space-between;gap:18px;width:100%;border:0;border-radius:0;background:none;text-align:left;padding:4px 12px;font-size:12px}
+  .dropdown button:hover{background:#dce6f1;color:inherit}
+  .dropdown button em{font-style:normal;color:#999;font-size:11px}
+  .dropdown .sep{height:1px;background:#e6e6e6;margin:3px 0}
+  .submenu{position:relative}
+  .submenu>.dropdown{left:100%;top:-4px;min-width:200px}
+  .submenu:hover>.dropdown,.submenu.open>.dropdown{display:block}
+  .dropdown button em.arrow{font-size:14px;line-height:1;color:#999}
+  .dropdown button.disabled{color:#aaa;cursor:default}
+  .dropdown button.disabled:hover{background:none;color:#aaa}
+  #toolBar{display:flex;align-items:center;gap:5px;height:31px;padding:0 6px;border-top:1px solid #e2e2e2}
+  .tb{display:flex;align-items:center;justify-content:center;width:23px;height:22px;padding:3px;border:1px solid transparent;border-radius:3px;background:transparent}
+  .tb:hover{border-color:#9dc0e4;background:#e3effb;color:inherit}
+  .tb svg{width:15px;height:15px;display:block}
+  .tbsep{width:1px;height:18px;background:#c9c9c9;margin:0 3px}
+  button,select,input{
+    font:inherit;color:var(--text);background:#fff;border:1px solid #d5d9e0;
+    border-radius:4px;padding:3px 7px;outline:none;
+  }
+  button{cursor:pointer}
+  select{padding:2px 5px;font-size:12px}
+  input[type=search],input[type=number]{font-size:12px;padding:2px 5px}
+  #find{width:132px}
+  #jump{width:72px}
+  .grow{flex:1;min-width:10px}
+  label{color:#555;display:flex;align-items:center;gap:4px;font-size:12px}
+  #tabBar{display:flex;align-items:flex-end;height:25px;padding-left:5px;background:#e8e8e8;overflow-x:auto;overflow-y:hidden}
+  .tab{display:flex;align-items:center;gap:9px;height:21px;padding:0 9px;background:#f4f4f4;border:1px solid #c6c6c6;border-bottom:0;border-radius:3px 3px 0 0;font-size:12px;white-space:nowrap;color:#333}
+  .tab.active{background:#fff;height:22px;font-weight:600;border-bottom:1px solid #fff}
+  .tab .x{color:#999;cursor:pointer;font-size:14px;line-height:1;padding:0 1px}
+  .tab .x:hover{color:#d00}
+  .tab.placeholder{color:#999;font-weight:400}
+  main{flex:1;min-height:0;position:relative}
+  #welcome{
+    position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:14px;text-align:center;padding:24px;
+  }
+  #welcome h1{font-size:22px;margin:0}
+  #welcome p{color:var(--muted);margin:0;max-width:620px;line-height:1.8}
+  .dropzone{
+    border:2px dashed #c9d2e0;border-radius:12px;padding:38px 60px;cursor:pointer;
+    background:#fff;transition:.15s;
+  }
+  .dropzone:hover,.dragging .dropzone{border-color:var(--accent);background:var(--soft)}
+  #viewer{position:absolute;inset:0}
+  #scrollArea{height:100%;overflow:auto;overflow-anchor:none;position:relative;background:#fff}
+  #canvas{position:relative;min-width:100%}
+  #spacer{width:1px}
+  #lines{position:absolute;left:0;top:0;will-change:transform;min-height:1px;transform-origin:top left}
+  .row{
+    display:flex;height:20px;line-height:20px;white-space:pre;width:100%;
+    font:13px/20px Consolas,"Cascadia Mono","Courier New",monospace;
+  }
+  .ln{
+    flex:none;text-align:right;color:#9aa1ab;background:var(--lnbg);
+    border-right:1px solid var(--line);padding:0 10px;user-select:none;
+    position:sticky;left:0;z-index:1;
+  }
+  .tx{padding:0 12px;white-space:pre}
+  .row:hover .tx{background:#f2f7ff}
+  mark{background:#ffe08a;color:#1f2329;border-radius:2px;padding:0 1px}
+  /* 日志语法着色：仿 Notepad++ 的关键字/数字/字符串配色 */
+  .t-err{color:#d9001b;font-weight:700}
+  .t-warn{color:#e36c09;font-weight:700}
+  .t-info{color:#008000;font-weight:700}
+  .t-debug{color:#6a6a6a}
+  .t-time{color:#0000ff}
+  .t-ip{color:#800080}
+  .t-num{color:#ff8000}
+  .t-str{color:#a31515}
+  .t-cn{color:#c00000}
+  .t-tag{color:#0000ff}
+  .row.wrap{height:auto;min-height:20px;align-items:stretch}
+  .row.wrap .tx{white-space:pre-wrap;word-break:break-all;overflow-wrap:anywhere;line-height:20px}
+  .row.wrap .ln{align-self:stretch}
+  .row.byte .tx{white-space:pre}
+  .b-addr{color:#0000ff}
+  .b-hex{color:#008000}
+  .b-bin{color:#ff8000}
+  .b-asc{color:#a31515}
+  footer{
+    flex:none;display:flex;gap:9px;align-items:center;padding:4px 8px;
+    background:#f0f0f0;border-top:1px solid #cfcfcf;color:#444;
+    font-size:11px;white-space:nowrap;overflow:hidden;
+  }
+  footer>span{border:1px solid #d5d5d5;background:#fff;padding:1px 6px;min-height:17px}
+  #stat{flex:1;min-width:80px;overflow:hidden;text-overflow:ellipsis}
+  #progress{flex:none;width:110px;height:5px;background:#e8ebf0;border-radius:3px;overflow:hidden}
+  #progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
+  #overlay{
+    position:fixed;inset:0;display:none;align-items:center;justify-content:center;
+    background:rgba(37,99,235,.10);border:4px dashed var(--accent);z-index:99;
+    font-size:20px;font-weight:700;color:var(--accent);pointer-events:none;
+  }
+  .dragging #overlay{display:flex}
+  .tag{background:var(--soft);color:var(--accent);border-radius:4px;padding:1px 6px}
+  /* 工具面板：计算器 / 进制转换 / 文件比较 */
+  .modal{position:fixed;inset:0;z-index:120;display:flex;align-items:flex-start;justify-content:center;
+    padding-top:11vh;background:rgba(15,23,42,.30)}
+  .modal[hidden]{display:none}
+  .dialog{background:#fff;border:1px solid #9aa4b2;border-radius:8px;box-shadow:0 12px 40px rgba(0,0,0,.3);
+    width:min(720px,94vw);max-height:76vh;overflow:auto;font-size:13px}
+  .dialog h2{margin:0;padding:10px 14px;font-size:14px;background:#f0f0f0;border-bottom:1px solid #d0d0d0;
+    display:flex;align-items:center;justify-content:space-between}
+  .dialog h2 .x{cursor:pointer;color:#666;font-size:18px;line-height:1}
+  .dialog h2 .x:hover{color:#d00}
+  .dlgbody{padding:14px}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid #ddd;margin-bottom:12px}
+  .tabs button{border:0;background:none;border-bottom:2px solid transparent;border-radius:0;padding:6px 12px;cursor:pointer}
+  .tabs button.on{border-bottom-color:var(--accent);color:var(--accent);font-weight:600}
+  .field{display:flex;align-items:center;gap:8px;margin:8px 0;flex-wrap:wrap}
+  .field label{min-width:64px;color:#555}
+  .field input,.field select{font:inherit;padding:4px 7px;border:1px solid #d5d9e0;border-radius:4px}
+  .field .out{flex:1;min-width:120px;font-family:Consolas,monospace;background:#f7f8fa;border:1px solid #e3e6ea;
+    border-radius:4px;padding:5px 8px;word-break:break-all}
+  .btnrow{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .btnrow button{padding:4px 10px}
+  .hint{color:#8a9099;font-size:11px;line-height:1.7;margin-top:10px}
+  /* 关于面板 */
+  .about{display:flex;gap:16px;align-items:flex-start}
+  .about .alogo{flex:none;width:64px;height:64px}
+  .about .alogo svg{width:100%;height:100%;display:block}
+  .about .aintro h3{margin:2px 0 4px;font-size:18px;color:#1d4ed8}
+  .about .aintro .ver{color:#8a9099;font-size:12px}
+  .about .aintro p{margin:8px 0 0;color:#4b5563;font-size:13px;line-height:1.7}
+  .about .feat{margin-top:14px;border-top:1px solid #eee;padding-top:10px}
+  .about .feat div{padding:3px 0;color:#374151;font-size:12.5px;line-height:1.6}
+  .about .feat b{color:#1d4ed8;font-weight:600}
+  .about .meta{margin-top:14px;border-top:1px solid #eee;padding-top:10px;color:#6b7280;font-size:11.5px;line-height:1.8}
+  .about .meta span{color:#374151}
+  .err{color:#d9001b}
+  .diff-list{margin-top:10px;max-height:240px;overflow:auto;border:1px solid #e3e6ea;border-radius:4px}
+  .diff-list div{padding:4px 8px;border-bottom:1px solid #f0f0f0;font:12px Consolas,monospace;cursor:pointer;white-space:pre-wrap;word-break:break-all}
+  .diff-list div:hover{background:#eaf1ff}
+  .diff-list div:last-child{border-bottom:0}
+</style>
+</head>
+<body>
+<header>
+  <div id="menuBar">
+    <div class="brand" title="秒开文本">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#4f8cff"/><stop offset="1" stop-color="#1d4ed8"/>
+        </linearGradient></defs>
+        <rect x="1" y="1" width="22" height="22" rx="5" fill="url(#lg)"/>
+        <path d="M13.4 3.6 6.8 13h4.3l-1.1 7.4 6.6-9.6h-4.3l1.1-7.2z" fill="#fff"/>
+      </svg>
+      <span>秒开文本</span>
+    </div>
+    <div class="menu"><span>文件(F)</span><div class="dropdown">
+      <button data-act="open">打开…<em>Ctrl+O</em></button><div class="sep"></div>
+      <button data-act="close">关闭当前文件</button>
+    </div></div>
+    <div class="menu"><span>编辑(E)</span><div class="dropdown">
+      <button data-act="copyline">复制当前行</button>
+      <button data-act="clearfind">清空查找内容</button>
+    </div></div>
+    <div class="menu"><span>搜索(S)</span><div class="dropdown">
+      <button data-act="find">查找…<em>Ctrl+F</em></button>
+      <button data-act="findnext">查找下一个<em>F3</em></button>
+    </div></div>
+    <div class="menu"><span>视图(V)</span><div class="dropdown">
+      <button data-act="wrap"><span>自动换行</span><em id="wrapMark"></em></button>
+      <div class="sep"></div>
+      <div class="submenu"><button data-sub><span>滚动方式(S)</span><em class="arrow">›</em></button><div class="dropdown">
+        <button data-act="scroll" data-lines="1"><span>按行滚动 · 1 行</span><em data-scroll-mark="1"></em></button>
+        <button data-act="scroll" data-lines="3"><span>按行滚动 · 3 行</span><em data-scroll-mark="3"></em></button>
+        <button data-act="scroll" data-lines="5"><span>按行滚动 · 5 行</span><em data-scroll-mark="5"></em></button>
+        <button data-act="scroll" data-lines="10"><span>按行滚动 · 10 行</span><em data-scroll-mark="10"></em></button>
+        <button data-act="scrollcustom"><span>自定义行数…</span></button>
+        <div class="sep"></div>
+        <button data-act="scroll" data-lines="0"><span>按页滚动</span><em data-scroll-mark="page"></em></button>
+      </div></div>
+    </div></div>
+    <div class="menu"><span>编辑方式(D)</span><div class="dropdown">
+      <button data-act="view-text"><span>文本(T)</span><em data-view-mark="text"></em></button>
+      <button data-act="view-hex"><span>十六进制(H)</span><em data-view-mark="hex"></em></button>
+      <button data-act="view-bin"><span>二进制(I)</span><em data-view-mark="bin"></em></button>
+      <div class="sep"></div>
+      <button data-act="view-hex" title="在文本/十六进制之间切换"><span>切换十六进制编辑方式</span><em>Ctrl+H</em></button>
+    </div></div>
+    <div class="menu"><span>编码(N)</span><div class="dropdown">
+      <button data-act="enc" data-enc-value="utf-8"><span>UTF-8</span><em data-enc-mark="utf-8"></em></button>
+      <button data-act="enc" data-enc-value="gbk"><span>ANSI / GBK / GB2312</span><em data-enc-mark="gbk"></em></button>
+      <button data-act="enc" data-enc-value="gb18030"><span>GB18030</span><em data-enc-mark="gb18030"></em></button>
+      <div class="sep"></div>
+      <div class="submenu"><button data-sub><span>标准(S)</span><em class="arrow">›</em></button><div class="dropdown">
+        <button data-act="enc" data-enc-value="utf-8"><span>UTF-8</span><em data-enc-mark="utf-8"></em></button>
+        <button data-act="enc" data-enc-value="utf-16le"><span>Unicode (UTF-16 LE)</span><em data-enc-mark="utf-16le"></em></button>
+        <button data-act="enc" data-enc-value="utf-16be"><span>Unicode BE (UTF-16 BE)</span><em data-enc-mark="utf-16be"></em></button>
+        <button data-act="enc" data-enc-value="windows-1252"><span>Windows-1252 (Latin-1)</span><em data-enc-mark="windows-1252"></em></button>
+        <button data-act="enc" data-enc-value="ascii"><span>US-ASCII</span><em data-enc-mark="ascii"></em></button>
+      </div></div>
+      <div class="submenu"><button data-sub><span>国际(I)</span><em class="arrow">›</em></button><div class="dropdown">
+        <button data-act="enc" data-enc-value="gbk"><span>GBK / GB2312（简体中文）</span><em data-enc-mark="gbk"></em></button>
+        <button data-act="enc" data-enc-value="gb18030"><span>GB18030（简体中文）</span><em data-enc-mark="gb18030"></em></button>
+        <button data-act="enc" data-enc-value="big5"><span>Big5（繁体中文）</span><em data-enc-mark="big5"></em></button>
+        <button data-act="enc" data-enc-value="shift_jis"><span>Shift_JIS（日文）</span><em data-enc-mark="shift_jis"></em></button>
+        <button data-act="enc" data-enc-value="euc-jp"><span>EUC-JP（日文）</span><em data-enc-mark="euc-jp"></em></button>
+        <button data-act="enc" data-enc-value="euc-kr"><span>EUC-KR（韩文）</span><em data-enc-mark="euc-kr"></em></button>
+        <button data-act="enc" data-enc-value="koi8-r"><span>KOI8-R（俄文）</span><em data-enc-mark="koi8-r"></em></button>
+      </div></div>
+      <div class="submenu"><button data-sub><span>自定义(C)</span><em class="arrow">›</em></button><div class="dropdown">
+        <button data-act="customenc"><span>输入编码标签…</span><em>TextDecoder</em></button>
+      </div></div>
+      <div class="sep"></div>
+      <button data-act="enc" data-enc-value="utf-8"><span>使用默认（UTF-8）</span></button>
+    </div></div>
+    <div class="menu"><span>工具(O)</span><div class="dropdown">
+      <button data-act="calc">计算器…<em>F8</em></button>
+      <button data-act="compare">比较文件…<em>Ctrl+M</em></button>
+      <button data-act="convert">转换…<em>Ctrl+T</em></button>
+      <div class="sep"></div>
+      <button data-act="calc"><span>十六进制运算</span></button>
+      <div class="sep"></div>
+      <button data-act="jump">跳转到行…<em>Ctrl+G</em></button>
+    </div></div>
+    <div class="menu"><span>帮助(H)</span><div class="dropdown">
+      <button data-act="help">快捷键说明</button>
+      <div class="sep"></div>
+      <button data-act="about">关于 秒开文本…</button>
+    </div></div>
+    <div class="browser-badge" title="最低版本依据：async/await、Element.closest()、TextDecoder(GBK/GB18030)、position:sticky。低于此版本部分功能不可用。">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="8" cy="8" r="6.3"/><path d="M8 7v4M8 4.7v.1"/></svg>
+      <span class="lb">支持浏览器</span>
+      <span class="v">Chrome 56+ · Edge 16+ · Firefox 52+ · Safari 13+</span>
+    </div>
+  </div>
+
+  <div id="toolBar">
+    <button id="btnOpen" class="tb" title="打开 (Ctrl+O)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1.5 3.5h4l1.2 1.5h7.8v7.5H1.5z"/></svg></button>
+    <button class="tb" data-act="close" title="关闭当前文件"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M3 3l10 10M13 3L3 13"/></svg></button>
+    <div class="tbsep"></div>
+    <input id="find" type="search" placeholder="查找关键词">
+    <button id="btnFind" class="tb" title="查找下一个 (F3)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2L14 14"/></svg></button>
+    <div class="tbsep"></div>
+    <input id="jump" type="number" min="1" placeholder="行号">
+    <button id="btnJump" class="tb" title="跳转到行 (Ctrl+G)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2 4h6M2 8h9M2 12h6M12.5 6v4"/></svg></button>
+    <div class="tbsep"></div>
+    <button class="tb" data-act="wrap" title="自动换行"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M4 3v7a3 3 0 0 0 3 3h5M9 11l3 2-3 2M4 6h7"/></svg></button>
+    <select id="enc" title="编码（字符集）">
+      <option value="utf-8">UTF-8</option>
+      <option value="gbk">ANSI / GBK</option>
+      <option value="gb18030">GB18030</option>
+      <option value="utf-16le">UTF-16 LE</option>
+      <option value="utf-16be">UTF-16 BE</option>
+      <option value="big5">Big5</option>
+      <option value="shift_jis">Shift_JIS</option>
+      <option value="windows-1252">Windows-1252</option>
+    </select>
+    <div class="grow"></div>
+    <input id="wrap" type="checkbox" hidden>
+  </div>
+
+  <div id="tabBar"><div id="tabs"></div></div>
+</header>
+
+<main>
+  <div id="welcome">
+    <h1>几百 MB 的日志，秒开</h1>
+    <div class="dropzone" id="dropzone">点击选择文件 · 或拖拽到此处</div>
+    <p><span class="tag">首屏即时</span> <span class="tag">内存只存索引</span> <span class="tag">日志语法着色</span> <span class="tag">多编码 / 十六进制</span></p>
+  </div>
+  <div id="viewer" hidden>
+    <div id="scrollArea">
+      <div id="canvas"><div id="spacer"></div><div id="lines"></div></div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <span id="stat">就绪</span>
+  <div id="progress"><i></i></div>
+  <span id="pos"></span>
+  <div class="grow"></div>
+  <span>Ctrl+O 打开 · F3 查找 · Ctrl+H 十六进制 · F8 计算器 · Ctrl+M 比较 · Ctrl+T 转换</span>
+  <span id="fileName" hidden></span><span id="fileSize" hidden></span>
+</footer>
+<div id="overlay">松开即可打开</div>
+<input type="file" id="fileInput" hidden>
+<input type="file" id="file2Input" hidden>
+
+<div id="calcModal" class="modal" hidden>
+  <div class="dialog">
+    <h2>计算器 / 进制转换 <span class="x" data-close>×</span></h2>
+    <div class="dlgbody">
+      <div class="tabs">
+        <button class="on" data-ctab="expr">表达式</button>
+        <button data-ctab="base">进制与位运算</button>
+        <button data-ctab="ascii">字符 / ASCII</button>
+      </div>
+      <div data-cpanel="expr">
+        <div class="field"><label>表达式</label><input id="calcExpr" style="flex:1;min-width:200px" placeholder="如 (1024+88)*2 / 0x1f & 255"></div>
+        <div class="field"><label>结果</label><span class="out" id="calcResult">—</span></div>
+        <div class="btnrow">
+          <button data-cins="+">+</button><button data-cins="-">−</button><button data-cins="*">×</button>
+          <button data-cins="/">÷</button><button data-cins="%">%</button><button data-cins="(">(</button>
+          <button data-cins=")">)</button><button data-cins="0x">0x</button><button data-cins="<<">&lt;&lt;</button>
+          <button data-cins=">>">&gt;&gt;</button><button data-cins="&">&amp;</button><button data-cins="|">|</button>
+          <button data-cins="^">^</button>
+        </div>
+        <button id="calcGo" class="primary" style="margin-top:10px">计算</button>
+        <p class="hint">支持 + − × ÷ % 括号、0x 十六进制、位运算 &amp; | ^ &lt;&lt; &gt;&gt;。仅做数值运算，不执行脚本。</p>
+      </div>
+      <div data-cpanel="base" hidden>
+        <div class="field"><label>输入数值</label><input id="baseIn" style="flex:1;min-width:200px" placeholder="十进制 255 / 0xFF / 0b1111 / 0o17"></div>
+        <div class="field"><label>十六进制</label><span class="out" id="outHex">—</span></div>
+        <div class="field"><label>十进制</label><span class="out" id="outDec">—</span></div>
+        <div class="field"><label>二进制</label><span class="out" id="outBin">—</span></div>
+        <div class="field"><label>八进制</label><span class="out" id="outOct">—</span></div>
+        <div class="field"><label>位运算</label><input id="baseOp2" placeholder="第二个操作数" style="width:120px">
+          <button data-bitop="&">AND</button><button data-bitop="|">OR</button><button data-bitop="^">XOR</button>
+          <button data-bitop="<<">&lt;&lt;</button><button data-bitop=">>">&gt;&gt;</button>
+          <span class="out" id="bitResult" style="max-width:150px">—</span>
+        </div>
+      </div>
+      <div data-cpanel="ascii" hidden>
+        <div class="field"><label>字符 → 码</label><input id="asciiChar" maxlength="1" style="width:80px">
+          <span class="out" id="asciiCode">—</span></div>
+        <div class="field"><label>码 → 字符</label><input id="asciiNum" placeholder="如 65 / 0x41" style="width:140px">
+          <span class="out" id="asciiChar2">—</span></div>
+        <div class="btnrow" id="asciiTable"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="convertModal" class="modal" hidden>
+  <div class="dialog">
+    <h2>转换（转码另存） <span class="x" data-close>×</span></h2>
+    <div class="dlgbody">
+      <div class="field"><label>源文件</label><span class="out" id="cvFile">—</span></div>
+      <div class="field"><label>源编码</label><span class="out" id="cvFrom">—</span></div>
+      <div class="field"><label>目标编码</label>
+        <span class="out" style="flex:none">UTF-8（浏览器仅支持 UTF-8 编码输出）</span>
+        <label style="min-width:auto">换行</label>
+        <select id="cvEol">
+          <option value="keep">保持不变</option>
+          <option value="lf">LF (Unix)</option>
+          <option value="crlf">CRLF (Windows)</option>
+        </select>
+      </div>
+      <div class="btnrow"><button id="cvGo" class="primary">转换并下载</button><button id="cvStop">停止</button></div>
+      <p class="hint">按流分块解码→重新编码，不整篇载入内存，几百 MB 同样可转。<b>浏览器 TextEncoder 只能输出 UTF-8</b>，故目标固定 UTF-8；可同时转换换行风格。源编码取当前所选字符集。</p>
+      <div class="field" id="cvSummary" style="color:#555"></div>
+    </div>
+  </div>
+</div>
+
+<div id="compareModal" class="modal" hidden>
+  <div class="dialog">
+    <h2>比较文件 <span class="x" data-close>×</span></h2>
+    <div class="dlgbody">
+      <div class="field"><label>当前文件</label><span class="out" id="cmpFileA">—</span></div>
+      <div class="field"><label>比较文件</label><button id="cmpPick">选择另一个文件…</button><span class="out" id="cmpFileB">—</span></div>
+      <div class="btnrow"><button id="cmpGo" class="primary">开始比较</button><button id="cmpStop">停止</button></div>
+      <p class="hint">逐行对比（区分大小写、忽略行尾 \r），列出前 100 处差异。点差异行可跳到主文件对应位置。大文件比较需几秒。</p>
+      <div class="diff-list" id="diffList"></div>
+      <div class="field" id="cmpSummary" style="color:#555"></div>
+    </div>
+  </div>
+</div>
+
+<div id="aboutModal" class="modal" hidden>
+  <div class="dialog">
+    <h2>关于 秒开文本 <span class="x" data-close>×</span></h2>
+    <div class="dlgbody">
+      <div class="about">
+        <div class="alogo">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <defs><linearGradient id="lgAbout" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#4f8cff"/><stop offset="1" stop-color="#1d4ed8"/>
+            </linearGradient></defs>
+            <rect x="1" y="1" width="22" height="22" rx="5" fill="url(#lgAbout)"/>
+            <path d="M13.4 3.6 6.8 13h4.3l-1.1 7.4 6.6-9.6h-4.3l1.1-7.2z" fill="#fff"/>
+          </svg>
+        </div>
+        <div class="aintro">
+          <h3>秒开文本</h3>
+          <div class="ver">版本 1.0 · 单文件绿色版 · 无需安装</div>
+          <p>为几百 MB 的超大日志 / 文本设计。分块扫描建立行偏移索引，只渲染可见行，打开快、占用低。</p>
+        </div>
+      </div>
+      <div class="feat">
+        <div><b>秒开</b> — 100MB 约 0.2 秒完成索引，首屏即时显示</div>
+        <div><b>虚拟滚动</b> — 内存只存索引，不上万行整篇载入</div>
+        <div><b>日志着色</b> — 仿 Notepad++ 的关键字 / 时间 / IP / 数字分色</div>
+        <div><b>查找与跳行</b> — 关键词逐步查找高亮、F3 继续、按行号跳转</div>
+        <div><b>自动换行</b> — 可切换，实测校准行高，末行完整显示</div>
+        <div><b>编码与视图</b> — 多种字符集、UTF-16 宽字符、十六进制 / 二进制视图</div>
+        <div><b>工具</b> — 计算器 / 进制转换、文件比较、转码另存</div>
+      </div>
+      <div class="meta">
+        支持浏览器：<span>Chrome 56+ · Edge 16+ · Firefox 52+ · Safari 13+</span><br>
+        快捷键：<span>Ctrl+O 打开 · Ctrl+F 查找 · F3 下一个 · Ctrl+G 跳行 · Ctrl+H 十六进制 · F8 计算器 · Ctrl+M 比较 · Ctrl+T 转换</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+
+  var CHUNK = 4 * 1024 * 1024;   // 每次读取 4MB
+  var LINE_H = 20;               // 行高，必须与 CSS .row 一致
+  var BUFFER = 24;               // 上下预渲染行数
+  var MAX_H = 16000000;          // 浏览器单元素高度上限约 16~33M px，超过则改用比例映射
+
+  var $ = function(id){ return document.getElementById(id); };
+  var fileInput = $('fileInput'), welcome = $('welcome'), viewer = $('viewer');
+  var scrollArea = $('scrollArea'), canvas = $('canvas'), spacer = $('spacer'), linesEl = $('lines');
+  var statEl = $('stat'), progressEl = $('progress').firstElementChild, posEl = $('pos');
+
+  var file = null, decoder = null, session = 0;
+  var encLabel = 'utf-8';        // 当前字符集标签（含自定义），select 仅作 UI
+  var viewMode = 'text';         // text / hex / bin 编辑方式
+  var scrollUnit = 'line';       // line = 按行滚动 / page = 按页滚动
+  var scrollLines = 1;           // 按行模式下每格滚轮滚动的行数（默认 1）
+  var offsets = new Float64Array(4096), offCount = 1;   // offsets[k] = 第 k 行的字节起点
+  var ready = false, totalLines = 0, maxWidth = 0;
+  var pendingJump = 0, renderToken = 0, rafPending = false;
+  var t0 = 0, firstPaintMs = 0, indexMs = 0;
+  var searchTerm = '', searchFrom = 0, searching = false, highlightLine = -1;
+  var wrapMode = false, wrapPrefix = null, wrapBuilding = false;
+  var wrapBase = null;   // 每行真实显示高度，渲染后实测校准
+  var currentLineText = '';
+
+  offsets[0] = 0;
+
+  function fmtSize(n){
+    if(n >= 1073741824) return (n/1073741824).toFixed(2)+' GB';
+    if(n >= 1048576) return (n/1048576).toFixed(1)+' MB';
+    if(n >= 1024) return (n/1024).toFixed(1)+' KB';
+    return n+' B';
+  }
+  function fmtNum(n){ return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function esc(s){
+    return s.replace(/[&<>]/g, function(c){
+      return c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;';
+    });
+  }
+  // 日志关键字着色（仿 Notepad++：关键字蓝/数字橙/字符串红），搜索 mark 叠在最上层
+  var LOG_RE = /(\[(?:FATAL|CRITICAL|ERROR|EXCEPTION|ERR|WARN|WARNING|INFO|DEBUG|TRACE)\])|(\b(?:FATAL|CRITICAL|ERROR|EXCEPTION|ERR|WARN|WARNING|INFO|DEBUG|TRACE)\b)|(错误|异常|失败|警告|成功)|((?:\d{4}[-/]\d{1,2}[-/]\d{1,2})(?:[ T]\d{1,2}:\d{2}:\d{2}(?:[.,]\d{1,6})?)?)|(\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d{1,6})?\b)|(\b(?:\d{1,3}\.){3}\d{1,3}\b)|(\b0x[0-9a-fA-F]+\b)|(\b\d+(?:\.\d+)?\b)|("(?:[^"\\]|\\.)*")|(\[[^\]\[\]]{1,40}\])/g;
+
+  function levelClass(t){
+    var u = t.toUpperCase();
+    if(/FATAL|CRITICAL|ERROR|EXCEPTION|ERR/.test(u)) return 't-err';
+    if(/WARN/.test(u)) return 't-warn';
+    if(/INFO/.test(u)) return 't-info';
+    return 't-debug';
+  }
+  function wrapColored(t, cls){
+    return cls ? '<span class="'+cls+'">'+esc(t)+'</span>' : esc(t);
+  }
+  function withMark(t, cls, term){
+    if(!term) return wrapColored(t, cls);
+    var res = '', p = 0, i = t.indexOf(term);
+    while(i >= 0){
+      res += wrapColored(t.slice(p,i), cls) + '<mark>' + esc(term) + '</mark>';
+      p = i + term.length;
+      i = t.indexOf(term, p);
+    }
+    return res + wrapColored(t.slice(p), cls);
+  }
+  function colorize(s, term){
+    var out = '', last = 0, m;
+    LOG_RE.lastIndex = 0;
+    while((m = LOG_RE.exec(s)) !== null){
+      out += withMark(s.slice(last, m.index), '', term);
+      var cls = '';
+      if(m[1] || m[2]) cls = levelClass(m[0]);
+      else if(m[3]) cls = /成功/.test(m[0]) ? 't-info' : (/警告/.test(m[0]) ? 't-warn' : 't-cn');
+      else if(m[4] || m[5]) cls = 't-time';
+      else if(m[6]) cls = 't-ip';
+      else if(m[7] || m[8]) cls = 't-num';
+      else if(m[9]) cls = 't-str';
+      else if(m[10]) cls = 't-tag';
+      out += withMark(m[0], cls, term);
+      last = m.index + m[0].length;
+    }
+    return out + withMark(s.slice(last), '', term);
+  }
+
+  // ---------- 自动换行：为每行算显示高度，建立高度前缀表 ----------
+  function wrapActive(){ return wrapMode && !!wrapPrefix; }
+  function visualLen(s){
+    var n = 0;
+    for(var i=0;i<s.length;i++) n += (s.charCodeAt(i) > 127) ? 2 : 1;
+    return n;
+  }
+  function measureCharWidth(){
+    try{
+      var ctx = document.createElement('canvas').getContext('2d');
+      ctx.font = '13px Consolas,"Courier New",monospace';
+      var w = ctx.measureText('M').width;
+      return w > 0 ? w : 8;
+    }catch(e){ return 8; }
+  }
+  function findRow(prefix, h){
+    var lo = 0, hi = prefix.length-1;
+    while(lo < hi){
+      var mid = (lo+hi+1) >> 1;
+      if(prefix[mid] <= h) lo = mid; else hi = mid-1;
+    }
+    return lo;
+  }
+  function wrapTotal(){ return wrapPrefix[wrapPrefix.length-1]; }
+  function wrapScaled(){ return wrapTotal() > MAX_H; }
+  function readSlice(blob, from, to){
+    var part = blob.slice(from, to);
+    if(part.arrayBuffer) return part.arrayBuffer();
+    return new Promise(function(res, rej){
+      var r = new FileReader();
+      r.onload = function(){ res(r.result); };
+      r.onerror = rej;
+      r.readAsArrayBuffer(part);
+    });
+  }
+  // 编码元信息：宽字符编码的换行字节序列与宽度，决定行索引如何扫描
+  function encInfo(enc){
+    switch(enc){
+      case 'utf-16le': return {w:2, eol:[0x0A,0x00]};
+      case 'utf-16be': return {w:2, eol:[0x00,0x0A]};
+      case 'utf-32le': return {w:4, eol:[0x0A,0x00,0x00,0x00]};
+      case 'utf-32be': return {w:4, eol:[0x00,0x00,0x00,0x0A]};
+      default:         return {w:1, eol:[0x0A]};   // UTF-8 / GBK / Big5 / Shift_JIS / 单字节编码
+    }
+  }
+  function makeDecoder(){
+    try { return new TextDecoder(encLabel); }
+    catch(e){ return new TextDecoder('utf-8'); }
+  }
+
+  function setStatus(text){ statEl.textContent = text; }
+  function setProgress(p){ progressEl.style.width = (p*100).toFixed(1)+'%'; }
+  function showProgress(on){ $('progress').style.visibility = on ? 'visible' : 'hidden'; }
+
+  // ---------- 分块扫描，建立“行 -> 字节偏移”索引 ----------
+  async function buildIndex(f, my){
+    var info = encInfo(encLabel);
+    var eol = info.eol, ew = eol.length;           // 换行字节序列，宽字符编码长度 > 1
+    var pos = 0, first = true;
+    var carry = new Uint8Array(0);                 // 跨块残留：换行序列可能跨越块边界
+    while(pos < f.size){
+      if(my !== session) return;                 // 用户打开了别的文件，放弃旧任务
+      var end = Math.min(pos + CHUNK, f.size);
+      var buf = await readSlice(f, pos, end);
+      if(my !== session) return;
+      var cur = new Uint8Array(buf);
+      // 把上一块尾部残留拼到本块头部，保证跨块的换行序列不被漏掉
+      var bytes = cur;
+      var base = pos;
+      if(carry.length){
+        bytes = new Uint8Array(carry.length + cur.length);
+        bytes.set(carry, 0); bytes.set(cur, carry.length);
+        base = pos - carry.length;
+      }
+      var off = offsets, cnt = offCount;
+      // 只扫描到本块结束位置，尾部 ew-1 字节留给下一块
+      var scanLen = bytes.length - (end < f.size ? ew-1 : 0);
+      for(var i=0; i<scanLen; i++){
+        var hit = true;
+        for(var k=0; k<ew; k++){ if(bytes[i+k] !== eol[k]){ hit = false; break; } }
+        if(hit){
+          if(cnt === off.length){
+            var bigger = new Float64Array(off.length * 2);
+            bigger.set(off);
+            off = bigger; offsets = off;
+          }
+          off[cnt++] = base + i + ew;
+          i += ew - 1;
+        }
+      }
+      carry = (end < f.size && ew > 1) ? bytes.slice(bytes.length - (ew-1)) : new Uint8Array(0);
+      offCount = cnt;
+      pos = end;
+      setProgress(pos / f.size);
+      setStatus('索引中 ' + (pos/f.size*100).toFixed(0) + '% · 已识别 ' + fmtNum(offCount-1) + ' 行');
+
+      if(first){
+        first = false;
+        welcome.hidden = true;
+        viewer.hidden = false;
+        scheduleRender();                       // 首屏不等全文索引完成
+      }
+      if(pendingJump && pendingJump <= offCount-1){
+        var target = pendingJump; pendingJump = 0;
+        scrollArea.scrollTop = lineToScroll(target, offCount-1);
+      }
+      // 让出主线程，保证滚动/进度条不掉帧
+      await new Promise(function(r){ setTimeout(r, 0); });
+    }
+    if(my !== session) return;
+    if(f.size > 0 && offsets[offCount-1] < f.size){
+      if(offCount === offsets.length){
+        var last = new Float64Array(offsets.length*2); last.set(offsets); offsets = last;
+      }
+      offsets[offCount++] = f.size;              // 末尾哨兵
+    }
+    totalLines = offCount - 1;
+    ready = true;
+    indexMs = performance.now() - t0;
+    setProgress(1);
+    if(!wrapMode) showProgress(false);   // 索引完成后不再显示进度条
+    setStatus('索引完成 · ' + fmtSize(f.size) + ' · ' + fmtNum(totalLines) + ' 行 · ' +
+              (indexMs/1000).toFixed(2) + 's（首屏 ' + (firstPaintMs/1000).toFixed(2) + 's）');
+    scheduleRender();
+    if(wrapMode) buildWrapIndex();
+  }
+
+  async function buildWrapIndex(){
+    if(!ready || wrapBuilding || !file) return;
+    var my = session;
+    wrapBuilding = true;
+    setProgress(0);
+    showProgress(true);
+    var charW = measureCharWidth();
+    // 保守估计可用列数：宁可高估行数，也不要让实际内容撑高滚动区域
+    var cols = Math.max(10, Math.floor(Math.max(120, scrollArea.clientWidth-130)/charW));
+    var count = offCount-1;
+    var prefix = new Float64Array(count+1);
+    var base = new Float64Array(count);
+    var BATCH = 2000, line = 0;
+    while(line < count){
+      if(my !== session){ wrapBuilding = false; return; }
+      var end = Math.min(count, line+BATCH);
+      var buf;
+      try { buf = await readSlice(file, offsets[line], offsets[end]); }
+      catch(e){ wrapBuilding = false; return; }
+      if(my !== session){ wrapBuilding = false; return; }
+      var parts = decoder.decode(buf).split('\n');
+      for(var i=0;i<end-line;i++){
+        var s = parts[i] === undefined ? '' : parts[i];
+        if(s.charCodeAt(s.length-1) === 13) s = s.slice(0,-1);
+        var rows = Math.ceil(visualLen(s)/cols);
+        if(rows < 1) rows = 1;
+        if(rows > 2000) rows = 2000;   // 极端超长行，避免高度爆炸
+        base[line+i] = rows*LINE_H;
+        prefix[line+i+1] = prefix[line+i] + base[line+i];
+      }
+      line = end;
+      setProgress(line/count);
+      setStatus('换行布局计算中 ' + Math.round(line/count*100) + '%');
+      await new Promise(function(r){ setTimeout(r,0); });
+    }
+    if(my !== session){ wrapBuilding = false; return; }
+    wrapPrefix = prefix;
+    wrapBase = base;
+    wrapBuilding = false;
+    setProgress(1);
+    showProgress(false);
+    setStatus('自动换行已开启 · ' + fmtNum(Math.round(wrapTotal()/LINE_H)) + ' 个显示行');
+    scheduleRender();
+  }
+
+  // ---------- 虚拟滚动：只读取并渲染可见的几十行 ----------
+  function scheduleRender(){
+    if(rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(function(){ rafPending = false; render(); });
+  }
+
+  // 行数极大时，元素高度会撞到浏览器上限，改用“滚动条比例 -> 行号”映射
+  function scrollGeometry(count){
+    var viewH = scrollArea.clientHeight || 600;
+    var exactH = count * LINE_H;
+    if(exactH <= MAX_H){
+      return {exact:true, height:exactH, maxScroll:Math.max(1, exactH-viewH)};
+    }
+    return {exact:false, height:MAX_H, maxScroll:Math.max(1, MAX_H-viewH)};
+  }
+  function lineToScroll(n, count){
+    if(wrapActive()){
+      var k = Math.max(0, Math.min(count, n-1));
+      if(!wrapScaled()) return wrapPrefix[k];
+      var maxScroll = Math.max(1, MAX_H-(scrollArea.clientHeight||600));
+      return (k/Math.max(1,count-1))*maxScroll;   // 与渲染的按比例定位一致
+    }
+    var g = scrollGeometry(count);
+    return g.exact ? Math.max(0,(n-1)*LINE_H) :
+      Math.max(0, ((n-1)/Math.max(1,count-1))*g.maxScroll);
+  }
+  function scrollToLine(top, count){
+    if(wrapActive()){
+      top = Math.max(0,top);
+      if(!wrapScaled()) return findRow(wrapPrefix, top);
+      var maxScroll = Math.max(1, MAX_H-(scrollArea.clientHeight||600));
+      return (top/maxScroll)*Math.max(0, count-1);
+    }
+    var g = scrollGeometry(count);
+    return g.exact ? top/LINE_H :
+      (top/g.maxScroll)*Math.max(0, count-1);
+  }
+
+  // ---------- 十六进制 / 二进制视图：按字节定长渲染，不依赖文本行索引 ----------
+  function hex2(n){ return n.toString(16).toUpperCase().padStart(2,'0'); }
+  function renderBytes(){
+    var BPR = viewMode === 'hex' ? 16 : 8;          // 每行字节数
+    var addrW = viewMode === 'hex' ? 8 : 8;
+    var count = Math.ceil(file.size / BPR);
+    var viewH = scrollArea.clientHeight || 600;
+    var exactH = count * LINE_H;
+    var exact = exactH <= MAX_H;
+    var gH = exact ? exactH : MAX_H;
+    var maxScroll = Math.max(1, gH - viewH);
+    var top = Math.max(0, scrollArea.scrollTop);
+    var raw = exact ? top/LINE_H : (top/maxScroll)*Math.max(0, count-1);
+    var base = Math.max(0, Math.min(Math.floor(raw), count-1));
+    var frac = raw - Math.floor(raw);
+    var viewLines = Math.ceil(viewH/LINE_H) + 2;
+    var start = Math.max(0, base - BUFFER);
+    var end = Math.min(count, start + viewLines + 2*BUFFER);
+    var transformY = exact ? start*LINE_H : top - (BUFFER + frac)*LINE_H;
+
+    var from = start * BPR, to = Math.min(file.size, end * BPR);
+    readSlice(file, from, to).then(function(buf){
+      var bytes = new Uint8Array(buf);
+      var html = [];
+      for(var r=0; r<end-start; r++){
+        var rowIdx = start + r, off = rowIdx*BPR;
+        var cells = [];
+        for(var c=0; c<BPR; c++){
+          var b = bytes[r*BPR + c];
+          if(b === undefined){ cells.push('  '); continue; }
+          cells.push(viewMode === 'hex' ? hex2(b) : b.toString(2).padStart(8,'0'));
+        }
+        var addr = off.toString(16).toUpperCase().padStart(addrW,'0');
+        var ascii = '';
+        for(var a=0; a<BPR; a++){
+          var ab = bytes[r*BPR + a];
+          ascii += (ab !== undefined && ab >= 32 && ab <= 126) ? String.fromCharCode(ab) : '.';
+        }
+        var body = viewMode === 'hex'
+          ? '<span class="b-addr">' + addr + '</span>  <span class="b-hex">' + cells.join(' ') + '</span>  <span class="b-asc">' + esc(ascii) + '</span>'
+          : '<span class="b-addr">' + addr + '</span>  <span class="b-bin">' + cells.join(' ') + '</span> <span class="b-asc">' + esc(ascii) + '</span>';
+        html.push('<div class="row byte"><span class="ln">' + fmtNum(rowIdx+1) +
+                  '</span><span class="tx">' + body + '</span></div>');
+        if(rowIdx === base) currentLineText = addr + '  ' + cells.join(' ') + '  ' + ascii;
+      }
+      linesEl.innerHTML = html.join('');
+      linesEl.style.transform = 'translateY(' + transformY + 'px)';
+      linesEl.style.height = '';
+      linesEl.style.overflow = '';
+      linesEl.style.width = 'max-content';
+      spacer.style.height = gH + 'px';
+      var lineNo = Math.min(count, Math.floor(raw) + 1);
+      posEl.textContent = '字节 ' + fmtNum(from) + '–' + fmtNum(to-1) + ' · 第 ' + fmtNum(lineNo) + '/' + fmtNum(count) + ' 行';
+      if(!ready) posEl.textContent += '（索引中）';
+      if(!firstPaintMs){ firstPaintMs = performance.now() - t0; }
+    }).catch(function(){});
+  }
+
+  async function render(){
+    if(!file) return;
+    if(viewMode !== 'text'){ renderBytes(); return; }
+    var token = ++renderToken;
+    var count = Math.max(1, offCount - 1);
+    var viewLines = Math.ceil(scrollArea.clientHeight / LINE_H) + 2;
+    var top = Math.max(0, scrollArea.scrollTop);
+    var wrapping = wrapActive();
+    var start, end, transformY, spacerH;
+    if(wrapping){
+      var total = wrapTotal(), viewH = scrollArea.clientHeight || 600;
+      var scaled = wrapScaled(), maxScroll = Math.max(1, MAX_H-viewH);
+      if(scaled){
+        // 超出浏览器高度上限：滚动条按比例定位到“行”，内容以真实行高从视口顶部铺开
+        var anchor = Math.floor((top/maxScroll)*Math.max(0,count-1));
+        start = Math.max(0, anchor - BUFFER);
+        var acc = 0, e = anchor;
+        while(e < count && acc < viewH){ acc += wrapBase ? wrapBase[e] : LINE_H; e++; }
+        end = Math.min(count, e + BUFFER);
+        transformY = top;
+        spacerH = MAX_H;
+      } else {
+        var pos = top;
+        var idx = findRow(wrapPrefix, pos);
+        start = Math.max(0, idx - BUFFER);
+        end = Math.min(count, findRow(wrapPrefix, Math.min(total,pos+viewH)) + 1 + BUFFER);
+        transformY = wrapPrefix[start];
+        spacerH = total;
+      }
+    } else {
+      var g = scrollGeometry(count);
+      var raw = g.exact ? top/LINE_H : (top/g.maxScroll)*Math.max(0, count-1);
+      var base = Math.max(0, Math.min(Math.floor(raw), count-1));
+      var frac = raw - Math.floor(raw);
+      start = Math.max(0, base - BUFFER);
+      end = Math.min(count, start + viewLines + 2*BUFFER);
+      transformY = g.exact ? start*LINE_H : top - (BUFFER + frac)*LINE_H;
+      spacerH = g.height;
+    }
+    if(end <= start){ linesEl.innerHTML = ''; return; }
+
+    var from = offsets[start], to = offsets[end];
+    var buf;
+    try { buf = await readSlice(file, from, to); }
+    catch(e){ return; }
+    if(token !== renderToken) return;
+
+    var text = decoder.decode(buf);
+    var parts = text.split('\n');
+    var html = [], chars = 0;
+    var topLineIdx = Math.floor(scrollToLine(top, count));   // 已含换行比例映射
+    for(var i=0; i<end-start; i++){
+      var s = parts[i] === undefined ? '' : parts[i];
+      if(s.charCodeAt(s.length-1) === 13) s = s.slice(0,-1);  // 去掉 \r
+      if(s.length > chars) chars = s.length;
+      var lnIdx = start + i;
+      if(lnIdx === topLineIdx) currentLineText = s;
+      var body = colorize(s, lnIdx === highlightLine ? searchTerm : '');
+      html.push('<div class="row' + (wrapping ? ' wrap' : '') + '"' +
+                (wrapping ? ' data-ln="' + lnIdx + '"' : '') + '><span class="ln">' +
+                fmtNum(lnIdx+1) + '</span><span class="tx">' + body + '</span></div>');
+    }
+    linesEl.innerHTML = html.join('');
+
+    // 实测校准：把估算的折行高度替换为浏览器真实渲染高度，让最后一行不再被裁
+    if(wrapping && wrapBase){
+      var dirty = false;
+      for(var ri=0; ri<linesEl.children.length; ri++){
+        var rowEl = linesEl.children[ri];
+        var li = Number(rowEl.getAttribute('data-ln'));
+        var realH = rowEl.getBoundingClientRect().height;
+        if(realH > 0 && Math.abs(realH - wrapBase[li]) > 0.5){
+          wrapBase[li] = realH;
+          dirty = true;
+        }
+      }
+      if(dirty){
+        var sum = 0;
+        for(var wi=0; wi<count; wi++){
+          sum += wrapBase[wi];
+          wrapPrefix[wi+1] = sum;
+        }
+        // 高度表已变，当前帧的定位已过期，重排一帧即可（下一帧不再 dirty）
+        scheduleRender();
+        return;
+      }
+    }
+
+    linesEl.style.transform = 'translateY(' + transformY + 'px)';
+    if(wrapping){
+      // 高度只到视口底：超出部分裁掉，不撑大 scrollHeight；底部时最后一行完整落在视口内
+      linesEl.style.height = (scrollArea.clientHeight || 600) + 'px';
+      linesEl.style.overflow = 'hidden';
+      linesEl.style.width = scrollArea.clientWidth + 'px';
+      canvas.style.width = '100%';
+    } else {
+      linesEl.style.height = '';
+      linesEl.style.overflow = '';
+      linesEl.style.width = Math.max(scrollArea.clientWidth, maxWidth) + 'px';
+      var need = Math.max(scrollArea.clientWidth, 90 + chars*8.5 + 40);
+      if(need > maxWidth){
+        maxWidth = need;
+        linesEl.style.width = need + 'px';
+        canvas.style.width = need + 'px';
+      }
+    }
+    spacer.style.height = spacerH + 'px';
+
+    if(!firstPaintMs){ firstPaintMs = performance.now() - t0; }
+    var lineNo = Math.min(count, Math.floor(scrollToLine(top, count)) + 1);
+    posEl.textContent = '第 ' + fmtNum(lineNo) + ' / ' + fmtNum(count) + ' 行';
+    if(!ready) posEl.textContent += '（索引中）';
+  }
+
+  // ---------- 打开 / 交互 ----------
+  async function openFile(f){
+    if(!f) return;
+    var my = ++session;
+    file = f;
+    ready = false; totalLines = 0; offCount = 1; maxWidth = 0;
+    offsets = new Float64Array(4096); offsets[0] = 0;
+    decoder = makeDecoder();
+    pendingJump = 0; renderToken++; firstPaintMs = 0; indexMs = 0;
+    searchTerm = ''; searchFrom = 0; highlightLine = -1; $('find').value = '';
+    wrapPrefix = null; wrapBase = null; wrapBuilding = false;
+    t0 = performance.now();
+    $('fileName').textContent = f.name;
+    $('fileName').title = f.name;
+    $('fileSize').textContent = fmtSize(f.size);
+    scrollArea.scrollTop = 0;
+    linesEl.innerHTML = '';
+    spacer.style.height = '0px';
+    linesEl.style.width = scrollArea.clientWidth + 'px';
+    canvas.style.width = '100%';
+    setProgress(0);
+    showProgress(true);
+    setStatus('正在打开 ' + f.name + ' …');
+    renderTabs();
+    buildIndex(f, my);
+  }
+
+  function renderTabs(){
+    var tabs = $('tabs');
+    if(!file){
+      tabs.innerHTML = '<div class="tab placeholder">新文件 1</div>';
+      return;
+    }
+    tabs.innerHTML = '<div class="tab active"><span>' + esc(file.name) +
+                      '</span><span class="x" title="关闭当前文件">×</span></div>';
+    tabs.querySelector('.x').onclick = closeFile;
+  }
+  function closeFile(){
+    session++;
+    file = null;
+    ready = false; totalLines = 0;
+    wrapPrefix = null; wrapBase = null; wrapBuilding = false;
+    currentLineText = '';
+    $('fileName').textContent = '未打开';
+    $('fileSize').textContent = '';
+    viewer.hidden = true; welcome.hidden = false;
+    setProgress(0);
+    showProgress(false);
+    setStatus('就绪');
+    renderTabs();
+  }
+
+  function jump(){
+    if(viewMode !== 'text'){ setView('text'); setStatus('已切回文本模式后再跳行'); return; }
+    var n = parseInt($('jump').value, 10);
+    if(!n || n < 1) return;
+    var count = ready ? totalLines : offCount-1;
+    if(!ready && n > count){
+      pendingJump = n;
+      setStatus('等待索引到第 ' + fmtNum(n) + ' 行后自动跳转…');
+      return;
+    }
+    scrollArea.scrollTop = lineToScroll(n, count);
+    scheduleRender();
+  }
+
+  function currentTopLine(){
+    var count = ready ? totalLines : Math.max(1, offCount-1);
+    return Math.floor(scrollToLine(scrollArea.scrollTop, count)) + 1;
+  }
+
+  // 最小搜索：从当前行往后逐批扫描，命中即跳转高亮；再点一次找下一个
+  async function findNext(){
+    if(!file || searching) return;
+    if(viewMode !== 'text'){ setView('text'); setStatus('已切回文本模式后再查找'); return; }
+    var term = $('find').value;
+    if(!term){ $('find').focus(); return; }
+    if(term !== searchTerm){
+      searchTerm = term;
+      searchFrom = currentTopLine();
+    }
+    var my = session;
+    var count = ready ? totalLines : offCount-1;
+    if(count < 1){ setStatus('还没有可搜索的内容'); return; }
+    if(searchFrom >= count){
+      searchFrom = 0;
+      setStatus('已搜到末尾，从头继续…');
+    }
+    searching = true;
+    var found = -1, line = searchFrom, BATCH = 500;
+    while(line < count){
+      if(my !== session){ searching = false; return; }
+      var endLine = Math.min(count, line + BATCH);
+      var buf;
+      try { buf = await readSlice(file, offsets[line], offsets[endLine]); }
+      catch(e){ searching = false; return; }
+      if(my !== session){ searching = false; return; }
+      var text = decoder.decode(buf);
+      var parts = text.split('\n');
+      for(var i=0; i<endLine-line; i++){
+        var s = parts[i] === undefined ? '' : parts[i];
+        if(s.charCodeAt(s.length-1) === 13) s = s.slice(0,-1);
+        if(s.indexOf(term) >= 0){ found = line + i; break; }
+      }
+      if(found >= 0) break;
+      line = endLine;
+      setStatus('搜索中… 已扫描 ' + fmtNum(line) + ' / ' + fmtNum(count) + ' 行');
+      await new Promise(function(r){ setTimeout(r, 0); });
+    }
+    searching = false;
+    if(found >= 0){
+      searchFrom = found + 1;
+      highlightLine = found;
+      scrollArea.scrollTop = lineToScroll(found+1, count);
+      scheduleRender();
+      setStatus('找到：第 ' + fmtNum(found+1) + ' 行 · 再点查找继续');
+    } else {
+      searchFrom = 0;
+      highlightLine = -1;
+      scheduleRender();
+      setStatus('未找到“' + term + '”，再点一次从头开始');
+    }
+  }
+
+  // ---------- 工具：计算器 / 进制 / 字符 ----------
+  function openModal(id){ $(id).hidden = false; }
+  function closeModal(id){ $(id).hidden = true; }
+  function evalExpr(src){
+    // 白名单校验：只允许数字、括号与运算符，杜绝脚本注入
+    if(!/^[0-9a-fA-FxXbBoO\s+\-*/%()<>&|^~]+$/.test(src)) throw new Error('含非法字符');
+    var js = src.replace(/×/g,'*').replace(/÷/g,'/');
+    var v = Function('"use strict";return (' + js + ')')();
+    if(typeof v !== 'number' || !isFinite(v)) throw new Error('结果不是有效数字');
+    return v;
+  }
+  function showCalcResult(){
+    try{
+      var v = evalExpr($('calcExpr').value);
+      $('calcResult').textContent = fmtNum(Math.round(v*1e9)/1e9) + '   (0x' + (v|0).toString(16).toUpperCase() + ')';
+      $('calcResult').className = 'out';
+    }catch(e){ $('calcResult').textContent = '错误：' + e.message; $('calcResult').className = 'out err'; }
+  }
+  function showBase(){
+    var raw = $('baseIn').value.trim();
+    var v;
+    try{ v = evalExpr(raw); }catch(e){
+      $('outHex').textContent = $('outDec').textContent = $('outBin').textContent = $('outOct').textContent = '—';
+      return;
+    }
+    var n = Math.trunc(v);
+    $('outHex').textContent = '0x' + n.toString(16).toUpperCase();
+    $('outDec').textContent = String(n);
+    $('outBin').textContent = '0b' + n.toString(2);
+    $('outOct').textContent = '0o' + n.toString(8);
+    calcBaseVal = n;
+  }
+  var calcBaseVal = 0;
+  function showBit(){
+    try{
+      var a = calcBaseVal, b = evalExpr($('baseOp2').value);
+      var op = this.getAttribute('data-bitop'), r = 0;
+      if(op === '&') r = a & b; else if(op === '|') r = a | b; else if(op === '^') r = a ^ b;
+      else if(op === '<<') r = a << b; else if(op === '>>') r = a >> b;
+      $('bitResult').textContent = r + ' (0x' + (r>>>0).toString(16).toUpperCase() + ')';
+      $('bitResult').className = 'out';
+    }catch(e){ $('bitResult').textContent = '错误'; $('bitResult').className = 'out err'; }
+  }
+  function showAscii(){
+    var c = $('asciiChar').value;
+    if(c){ $('asciiCode').textContent = 'U+' + c.charCodeAt(0).toString(16).toUpperCase().padStart(4,'0') +
+             ' · 十进制 ' + c.charCodeAt(0); }
+    var n = $('asciiNum').value.trim();
+    try{
+      var v = evalExpr(n);
+      $('asciiChar2').textContent = (v >= 0 && v <= 0x10FFFF) ? JSON.stringify(String.fromCodePoint(v)) : '超出 Unicode 范围';
+      $('asciiChar2').className = 'out';
+    }catch(e){ $('asciiChar2').textContent = '—'; $('asciiChar2').className = 'out'; }
+  }
+  function initCalc(){
+    $('calcExpr').value = ''; $('calcResult').textContent = '—'; $('calcResult').className = 'out';
+    $('baseIn').value = ''; $('baseOp2').value = ''; calcBaseVal = 0;
+    $('outHex').textContent = $('outDec').textContent = $('outBin').textContent = $('outOct').textContent = '—';
+    $('bitResult').textContent = '—';
+    $('asciiChar').value = ''; $('asciiNum').value = ''; $('asciiCode').textContent = '—'; $('asciiChar2').textContent = '—';
+    if(!$('asciiTable').children.length){
+      var common = [9,10,13,32,48,65,97];
+      common.forEach(function(code){
+        var b = document.createElement('button');
+        b.textContent = code + ' = ' + JSON.stringify(String.fromCharCode(code));
+        b.title = '填入 ' + code;
+        b.onclick = function(){ $('asciiNum').value = String(code); showAscii(); };
+        $('asciiTable').appendChild(b);
+      });
+    }
+  }
+
+  // ---------- 工具：转码另存 ----------
+  var cvCancel = false, cvRunning = false;
+  function openConvert(){
+    if(!file){ setStatus('请先打开一个文件'); return; }
+    $('cvFile').textContent = file.name;
+    $('cvFrom').textContent = encLabel;
+    $('cvSummary').textContent = '';
+    openModal('convertModal');
+  }
+  async function runConvert(){
+    if(!file || cvRunning) return;
+    var eolMode = $('cvEol').value;
+    cvRunning = true; cvCancel = false;
+    var chunks = [], total = 0, pos = 0, carry = '';
+    var CH = 1*1024*1024;
+    var dec = makeDecoder(), enc = new TextEncoder();
+    setStatus('转换中…');
+    while(pos < file.size && !cvCancel){
+      var end = Math.min(pos+CH, file.size);
+      var bytes = new Uint8Array(await readSlice(file, pos, end));
+      var text = carry + dec.decode(bytes, {stream:true});
+      // 末尾的 \r 可能与下一块的 \n 组成 CRLF，留到下一块处理
+      carry = (text.charCodeAt(text.length-1) === 13) ? '\r' : '';
+      var seg = carry ? text.slice(0,-1) : text;
+      if(eolMode === 'lf') seg = seg.replace(/\r\n/g,'\n').replace(/\r/g,'\n');
+      else if(eolMode === 'crlf') seg = seg.replace(/\r\n/g,'\n').replace(/\n/g,'\r\n');
+      if(seg){ var out = enc.encode(seg); chunks.push(out); total += out.length; }
+      pos = end;
+      setStatus('转换中 ' + Math.round(pos/file.size*100) + '%');
+      await new Promise(function(r){ setTimeout(r,0); });
+    }
+    cvRunning = false;
+    if(cvCancel){ setStatus('转换已停止'); return; }
+    var tail = carry + dec.decode();   // flush 解码器残余
+    if(eolMode === 'lf') tail = tail.replace(/\r\n/g,'\n').replace(/\r/g,'\n');
+    else if(eolMode === 'crlf') tail = tail.replace(/\r\n/g,'\n').replace(/\n/g,'\r\n');
+    if(tail){ var t = enc.encode(tail); chunks.push(t); total += t.length; }
+    var blob = new Blob(chunks, {type:'text/plain;charset=utf-8'});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    var dot = file.name.lastIndexOf('.');
+    a.download = (dot>0 ? file.name.slice(0,dot) : file.name) + '-converted.txt';
+    a.href = url; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 60000);
+    $('cvSummary').textContent = '已导出 ' + fmtSize(total) + ' · UTF-8';
+    setStatus('转换完成，已下载 · ' + fmtSize(total));
+  }
+
+  // ---------- 工具：比较文件 ----------
+  var cmpFileB = null, cmpCancel = false, cmpRunning = false;
+  function openCompare(){
+    if(!file){ setStatus('请先打开一个文件'); return; }
+    $('cmpFileA').textContent = file.name;
+    $('cmpFileB').textContent = cmpFileB ? cmpFileB.name : '—';
+    $('diffList').innerHTML = ''; $('cmpSummary').textContent = '';
+    openModal('compareModal');
+  }
+  async function runCompare(){
+    if(!file || !cmpFileB){ setStatus('请先选择要比较的第二个文件'); return; }
+    if(cmpRunning || !ready){ setStatus('请等主文件索引完成后再比较'); return; }
+    cmpRunning = true; cmpCancel = false;
+    var dec2 = makeDecoder();
+    var offs2 = new Float64Array([0]), cnt2 = 1;
+    setStatus('比较中：正在索引第二个文件…');
+    // 为第二文件建行偏移索引（复用当前编码的换行模式）
+    var info = encInfo(encLabel), eol = info.eol, ew = eol.length;
+    var pos = 0, carry = new Uint8Array(0);
+    while(pos < cmpFileB.size){
+      if(cmpCancel) break;
+      var end = Math.min(pos+CHUNK, cmpFileB.size);
+      var bytes = new Uint8Array(await readSlice(cmpFileB, pos, end));
+      var base = pos, cur = bytes;
+      if(carry.length){ cur = new Uint8Array(carry.length+bytes.length); cur.set(carry,0); cur.set(bytes,carry.length); base = pos-carry.length; }
+      var scanLen = cur.length - (end < cmpFileB.size ? ew-1 : 0);
+      for(var i=0;i<scanLen;i++){
+        var hit = true;
+        for(var k=0;k<ew;k++){ if(cur[i+k] !== eol[k]){ hit=false; break; } }
+        if(hit){
+          if(cnt2 === offs2.length){ var bg = new Float64Array(offs2.length*2); bg.set(offs2); offs2 = bg; }
+          offs2[cnt2++] = base+i+ew; i += ew-1;
+        }
+      }
+      carry = (end < cmpFileB.size && ew>1) ? cur.slice(cur.length-(ew-1)) : new Uint8Array(0);
+      pos = end;
+      setStatus('比较中：索引第二文件 ' + Math.round(pos/cmpFileB.size*100) + '%');
+      await new Promise(function(r){ setTimeout(r,0); });
+    }
+    if(cmpFileB.size>0 && offs2[cnt2-1] < cmpFileB.size) offs2[cnt2++] = cmpFileB.size;
+    if(cmpCancel){ cmpRunning=false; setStatus('比较已停止'); return; }
+
+    var countA = offCount-1, countB = cnt2-1, n = Math.min(countA, countB);
+    var diffs = [], BATCH = 500, line = 0;
+    $('diffList').innerHTML = '';
+    while(line < n && diffs.length < 100){
+      if(cmpCancel) break;
+      var endL = Math.min(n, line+BATCH);
+      var aBuf = await readSlice(file, offsets[line], offsets[endL]);
+      var bBuf = await readSlice(cmpFileB, offs2[line], offs2[endL]);
+      if(cmpCancel) break;
+      var aParts = decoder.decode(aBuf).split('\n'), bParts = dec2.decode(bBuf).split('\n');
+      for(var j=0;j<endL-line;j++){
+        var a = aParts[j]===undefined?'':aParts[j], b = bParts[j]===undefined?'':bParts[j];
+        if(a.charCodeAt(a.length-1)===13) a = a.slice(0,-1);
+        if(b.charCodeAt(b.length-1)===13) b = b.slice(0,-1);
+        if(a !== b){
+          diffs.push({line:line+j, a:a, b:b});
+          if(diffs.length >= 100) break;
+        }
+      }
+      line = endL;
+      setStatus('比较中 ' + Math.round(line/n*100) + '% · 已找到 ' + diffs.length + ' 处差异');
+      await new Promise(function(r){ setTimeout(r,0); });
+    }
+    cmpRunning = false;
+    if(cmpCancel){ setStatus('比较已停止'); return; }
+    diffs.forEach(function(d){
+      var el = document.createElement('div');
+      el.textContent = '第 ' + fmtNum(d.line+1) + ' 行  A: ' + d.a.slice(0,90) + '   |   B: ' + d.b.slice(0,90);
+      el.title = '点击跳到主文件第 ' + fmtNum(d.line+1) + ' 行';
+      el.onclick = function(){
+        if(viewMode !== 'text') setView('text');
+        scrollArea.scrollTop = lineToScroll(d.line+1, offCount-1);
+        scheduleRender(); closeModal('compareModal');
+        setStatus('已跳到差异行 ' + fmtNum(d.line+1));
+      };
+      $('diffList').appendChild(el);
+    });
+    var extra = (countA !== countB) ? ' · 行数不同：A ' + fmtNum(countA) + ' / B ' + fmtNum(countB) : '';
+    $('cmpSummary').textContent = '共比较 ' + fmtNum(n) + ' 行' + extra +
+      (diffs.length ? ' · 显示前 ' + diffs.length + ' 处差异' : ' · 内容一致');
+    setStatus('比较完成：' + (diffs.length ? diffs.length + ' 处差异' : '内容一致'));
+  }
+
+  function validateEnc(v){
+    try{ new TextDecoder(v); return true; }catch(e){ return false; }
+  }
+  function syncEncSelect(v){
+    var sel = $('enc'), found = false;
+    for(var i=0;i<sel.options.length;i++){ if(sel.options[i].value === v){ found = true; break; } }
+    if(!found){ var op = document.createElement('option'); op.value = v; op.textContent = v; sel.appendChild(op); }
+    sel.value = v;
+  }
+  function setEnc(v, quiet){
+    if(!v || !validateEnc(v)){ setStatus('无法识别的字符集：' + v); return; }
+    var oldW = encInfo(encLabel).eol.length;
+    encLabel = v;
+    decoder = makeDecoder();
+    syncEncSelect(v);
+    searchTerm = ''; searchFrom = 0; highlightLine = -1; $('find').value = '';
+    wrapPrefix = null; wrapBase = null;
+    // 换行字节宽度变了 → 行偏移索引失效，必须重建（宽字符 <-> 单字节）
+    if(file && oldW !== encInfo(v).eol.length){
+      ready = false; offCount = 1; offsets = new Float64Array(4096); offsets[0] = 0;
+      totalLines = 0;
+      setProgress(0); showProgress(true);
+      setStatus('字符集已切换为 ' + v + ' · 正在重建行索引…');
+      buildIndex(file, ++session);
+    } else {
+      if(wrapMode && ready) buildWrapIndex();
+      scheduleRender();
+      if(!quiet) setStatus('字符集：' + v);
+    }
+    updateMarks();
+  }
+  function setView(v){
+    viewMode = v;
+    if(v !== 'text'){ // 十六进制/二进制按字节定长显示，自动关闭换行
+      if(wrapMode){ wrapMode = false; $('wrap').checked = false; }
+      wrapPrefix = null; wrapBase = null;
+    }
+    scrollArea.scrollTop = 0;
+    updateMarks(); scheduleRender();
+    setStatus('编辑方式：' + (v === 'text' ? '文本' : v === 'hex' ? '十六进制' : '二进制'));
+  }
+  function updateMarks(){
+    document.querySelectorAll('[data-enc-mark]').forEach(function(el){
+      el.textContent = el.getAttribute('data-enc-mark') === encLabel ? '✓' : '';
+    });
+    document.querySelectorAll('[data-view-mark]').forEach(function(el){
+      el.textContent = el.getAttribute('data-view-mark') === viewMode ? '✓' : '';
+    });
+    document.querySelectorAll('[data-scroll-mark]').forEach(function(el){
+      var v = Number(el.getAttribute('data-scroll-mark'));
+      el.textContent = (v === 0 ? scrollUnit === 'page' : (scrollUnit === 'line' && scrollLines === v)) ? '✓' : '';
+    });
+    $('wrapMark').textContent = wrapMode ? '✓' : '';
+  }
+  function setScroll(v){
+    if(v === 0){ scrollUnit = 'page'; }
+    else { scrollUnit = 'line'; scrollLines = Math.max(1, v); }
+    updateMarks();
+    setStatus(scrollUnit === 'page' ? '滚轮：按页滚动（每格一屏）' :
+              '滚轮：按行滚动 · 每格 ' + scrollLines + ' 行');
+  }
+  var actions = {
+    open: function(){ fileInput.click(); },
+    close: closeFile,
+    find: function(){ $('find').focus(); $('find').select(); },
+    findnext: findNext,
+    jump: function(){ $('jump').focus(); $('jump').select(); },
+    wrap: function(){ $('wrap').checked = !$('wrap').checked; $('wrap').onchange(); },
+    scroll: function(act){ setScroll(Number(act.getAttribute('data-lines'))); },
+    scrollcustom: function(){
+      var v = prompt('每次滚动的行数（1–100）：', String(scrollLines));
+      if(v === null) return;
+      var n = parseInt(v, 10);
+      if(!n || n < 1 || n > 100){ setStatus('请输入 1–100 之间的行数'); return; }
+      setScroll(n);
+    },
+    enc: function(act){ setEnc(act.getAttribute('data-enc-value')); },
+    customenc: function(){
+      var v = prompt('输入字符集标签（如 gb18030 / utf-16le / big5 / koi8-r）', encLabel);
+      if(v !== null) setEnc(v.trim().toLowerCase());
+    },
+    'view-text': function(){ setView('text'); },
+    'view-hex': function(){ setView(viewMode === 'hex' ? 'text' : 'hex'); },
+    'view-bin': function(){ setView('bin'); },
+    calc: function(){ initCalc(); openModal('calcModal'); },
+    compare: openCompare,
+    convert: openConvert,
+    copyline: function(){
+      if(!file || !currentLineText){ setStatus('当前没有可复制的行'); return; }
+      function done(ok){ setStatus(ok ? '已复制当前行' : '复制失败'); }
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(currentLineText).then(function(){ done(true); },function(){ done(false); });
+      } else {
+        var ta = document.createElement('textarea');
+        ta.value = currentLineText; document.body.appendChild(ta); ta.select();
+        var ok = false;
+        try{ ok = document.execCommand('copy'); }catch(e){}
+        document.body.removeChild(ta);
+        done(ok);
+      }
+    },
+    clearfind: function(){
+      $('find').value = ''; searchTerm = ''; searchFrom = 0; highlightLine = -1;
+      scheduleRender(); setStatus('查找内容已清空');
+    },
+    help: function(){ setStatus('Ctrl+O 打开 · Ctrl+F 查找 · F3 下一个 · Ctrl+G 跳行 · Ctrl+H 十六进制 · F8 计算器 · Ctrl+M 比较 · Ctrl+T 转换'); },
+    about: function(){ openModal('aboutModal'); }
+  };
+  document.addEventListener('click', function(e){
+    var sub = e.target.closest('[data-sub]');
+    if(sub){
+      e.preventDefault();
+      var box = sub.parentElement;
+      box.classList.toggle('open');
+      return;
+    }
+    var act = e.target.closest('[data-act]');
+    if(act){
+      e.preventDefault();
+      var fn = actions[act.getAttribute('data-act')];
+      if(fn) fn(act);
+      document.querySelectorAll('.menu,.submenu').forEach(function(m){ m.classList.remove('open'); });
+      return;
+    }
+    var menu = e.target.closest('.menu');
+    document.querySelectorAll('.menu').forEach(function(m){
+      m.classList.toggle('open', m === menu && !m.classList.contains('open'));
+    });
+    document.querySelectorAll('.submenu').forEach(function(m){ m.classList.remove('open'); });
+  });
+
+  // 工具面板事件
+  document.querySelectorAll('[data-close]').forEach(function(x){
+    x.onclick = function(){ x.closest('.modal').hidden = true; };
+  });
+  document.querySelectorAll('.modal').forEach(function(m){
+    m.onclick = function(e){ if(e.target === m) m.hidden = true; };
+  });
+  function switchCTab(name){
+    $('calcModal').querySelectorAll('[data-ctab]').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-ctab')===name); });
+    $('calcModal').querySelectorAll('[data-cpanel]').forEach(function(p){ p.hidden = p.getAttribute('data-cpanel')!==name; });
+  }
+  $('calcModal').querySelectorAll('[data-ctab]').forEach(function(b){
+    b.onclick = function(){ switchCTab(b.getAttribute('data-ctab')); };
+  });
+  $('calcModal').querySelectorAll('[data-cins]').forEach(function(b){
+    b.onclick = function(){
+      var el = $('calcExpr'), s = b.getAttribute('data-cins');
+      el.value += s; el.focus();
+    };
+  });
+  $('calcGo').onclick = showCalcResult;
+  $('calcExpr').addEventListener('keydown', function(e){ if(e.key==='Enter') showCalcResult(); });
+  $('baseIn').addEventListener('input', showBase);
+  $('calcModal').querySelectorAll('[data-bitop]').forEach(function(b){ b.onclick = showBit.bind(b); });
+  $('asciiChar').addEventListener('input', showAscii);
+  $('asciiNum').addEventListener('input', showAscii);
+  $('file2Input').onchange = function(){
+    cmpFileB = this.files[0] || null;
+    $('cmpFileB').textContent = cmpFileB ? cmpFileB.name : '—';
+    this.value = '';
+  };
+  $('cmpPick').onclick = function(){ $('file2Input').click(); };
+  $('cmpGo').onclick = runCompare;
+  $('cmpStop').onclick = function(){ cmpCancel = true; setStatus('正在停止比较…'); };
+  $('cvGo').onclick = runConvert;
+  $('cvStop').onclick = function(){ cvCancel = true; setStatus('正在停止转换…'); };
+
+  $('btnOpen').onclick = function(){ fileInput.click(); };
+  $('dropzone').onclick = function(){ fileInput.click(); };
+  fileInput.onchange = function(){ openFile(fileInput.files[0]); fileInput.value = ''; };
+  $('btnJump').onclick = jump;
+  $('jump').addEventListener('keydown', function(e){ if(e.key === 'Enter') jump(); });
+  $('btnFind').onclick = findNext;
+  $('find').addEventListener('keydown', function(e){ if(e.key === 'Enter') findNext(); });
+  $('enc').onchange = function(){ setEnc(this.value, true); };
+  $('wrap').onchange = function(){
+    wrapMode = this.checked;
+    if(wrapMode){
+      if(!ready){
+        setStatus('索引完成后再开启自动换行');
+        wrapMode = false; this.checked = false; updateMarks();
+        return;
+      }
+      if(!wrapPrefix) buildWrapIndex(); else scheduleRender();
+    } else {
+      scheduleRender();
+    }
+    updateMarks();
+  };
+  // ---------- 鼠标滚轮：按行滚动（取代浏览器默认的按像素 / 按页跳转） ----------
+  function viewRowCount(){
+    if(viewMode !== 'text'){
+      var BPR = viewMode === 'hex' ? 16 : 8;
+      return Math.max(1, Math.ceil((file ? file.size : 0) / BPR));
+    }
+    return Math.max(1, offCount - 1);
+  }
+  function scrollByLines(delta){
+    if(!file || !delta) return;
+    var count = viewRowCount();
+    var cur = scrollToLine(scrollArea.scrollTop, count);   // 当前顶部行（浮点，0-based）
+    var target = Math.round(cur) + delta;                  // 先吸附到整行，再按行增减
+    target = Math.max(0, Math.min(count - 1, target));
+    scrollArea.scrollTop = lineToScroll(target + 1, count); // lineToScroll 用 1-based 行号
+    scheduleRender();
+  }
+  var wheelRemainder = 0;
+  scrollArea.addEventListener('wheel', function(e){
+    if(!file) return;                    // 欢迎页保留浏览器默认滚动
+    e.preventDefault();
+    var d = e.deltaY, notches = 0;       // 把各种 deltaMode 归一成“格”
+    if(e.deltaMode === 1){               // 行单位（Firefox）：1 行 = 1 格
+      notches = d; wheelRemainder = 0;
+    } else if(e.deltaMode === 2){        // 页单位：1 页 = 1 格
+      notches = d; wheelRemainder = 0;
+    } else {                             // 像素单位：累积约 100px = 1 格（鼠标一格）
+      wheelRemainder += d;
+      notches = Math.trunc(wheelRemainder / 100);
+      if(!notches) return;
+      wheelRemainder -= notches * 100;
+    }
+    var step;
+    if(scrollUnit === 'page'){
+      var viewLines = Math.max(1, Math.floor((scrollArea.clientHeight || 600) / LINE_H));
+      step = notches * viewLines;        // 每格滚动一屏行数
+    } else {
+      step = notches * scrollLines;
+    }
+    scrollByLines(step);
+  }, {passive:false});
+  scrollArea.addEventListener('scroll', scheduleRender, {passive:true});
+  var resizeTimer;
+  window.addEventListener('resize', function(){
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function(){
+      if(wrapMode && ready){ wrapPrefix = null; wrapBase = null; buildWrapIndex(); }
+      else scheduleRender();
+    }, 200);
+  });
+  document.addEventListener('keydown', function(e){
+    if(e.key === 'F8'){ e.preventDefault(); actions.calc(); return; }
+    if(e.key === 'F3'){ e.preventDefault(); findNext(); return; }
+    if(e.key === 'Escape'){
+      document.querySelectorAll('.modal').forEach(function(m){ m.hidden = true; });
+      return;
+    }
+    if(!(e.ctrlKey || e.metaKey)) return;
+    if(e.key.toLowerCase() === 'm'){ e.preventDefault(); actions.compare(); return; }
+    if(e.key.toLowerCase() === 't'){ e.preventDefault(); actions.convert(); return; }
+    if(e.key.toLowerCase() === 'o'){ e.preventDefault(); fileInput.click(); }
+    if(e.key.toLowerCase() === 'g'){ e.preventDefault(); $('jump').focus(); $('jump').select(); }
+    if(e.key.toLowerCase() === 'f'){ e.preventDefault(); $('find').focus(); $('find').select(); }
+    if(e.key.toLowerCase() === 'h'){ e.preventDefault(); actions['view-hex'](); }
+  });
+  document.addEventListener('dragover', function(e){ e.preventDefault(); document.body.classList.add('dragging'); });
+  document.addEventListener('dragleave', function(e){
+    if(e.clientX <= 0 || e.clientY <= 0 || e.clientX >= innerWidth || e.clientY >= innerHeight)
+      document.body.classList.remove('dragging');
+  });
+  document.addEventListener('drop', function(e){
+    e.preventDefault();
+    document.body.classList.remove('dragging');
+    if(e.dataTransfer.files.length) openFile(e.dataTransfer.files[0]);
+  });
+  renderTabs();
+  updateMarks();
+})();
+</script>
+</body>
+</html>
