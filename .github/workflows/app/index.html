@@ -88,6 +88,23 @@
   #lines{position:absolute;left:0;top:0;will-change:transform;min-height:1px;transform-origin:top left}
   /* 自动换行改用「占位 + 正常流」布局：内容不会被自身 overflow 裁掉，也不会出现整页空白 */
   #canvas.flow #lines{position:static;left:auto;top:auto;transform:none;will-change:auto}
+  /* 载入提示：读盘 + 解码这段时间不能是一片空白，用转圈动画告诉用户程序还活着 */
+  #loadTip{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    display:none;align-items:center;gap:9px;max-width:70%;padding:9px 16px;
+    border-radius:999px;z-index:20;pointer-events:none;
+    background:rgba(255,255,255,.96);border:1px solid var(--line);
+    box-shadow:0 8px 28px rgba(31,35,41,.20);
+    color:var(--text);font-size:13px;line-height:1.4;
+  }
+  #loadTip.on{display:flex}
+  #loadTip .spin{
+    width:14px;height:14px;flex:none;border-radius:50%;
+    border:2px solid var(--soft);border-top-color:var(--accent);
+    animation:kkSpin .7s linear infinite;
+  }
+  #loadTipText{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  @keyframes kkSpin{to{transform:rotate(360deg)}}
   .row{
     display:flex;height:20px;line-height:20px;white-space:pre;width:100%;
     font:13px/20px Consolas,"Cascadia Mono","Courier New",monospace;
@@ -308,6 +325,7 @@
     <div id="scrollArea">
       <div id="canvas"><div id="spacer"></div><div id="lines"></div><div id="spacer2"></div></div>
     </div>
+    <div id="loadTip"><span class="spin"></span><span id="loadTipText">正在载入…</span></div>
   </div>
 </main>
 
@@ -639,6 +657,53 @@
       r.readAsArrayBuffer(part);
     });
   }
+  // ---------- 视口读取：合并陈旧请求 + 向前预取 ----------
+  // 快速拖动滚动条时每一帧都会发起一次读取，几十个陈旧请求把磁盘排满，
+  // 最新位置反而要排在最后才轮到 —— 表现就是"下拉时一片空白"。
+  // 这里只保留最新的一个请求（旧的直接作废），并缓存最近读到的区间供回滚复用。
+  var viewPending = null, viewBusy = false, viewCache = null, viewGen = 0;
+  function viewCacheGet(from, to){
+    var c = viewCache;
+    if(!c) return null;
+    if(from >= c.from && to <= c.to) return c.buf.slice(from - c.from, to - c.from);
+    return null;
+  }
+  function readViewport(blob, from, to){
+    var hit = viewCacheGet(from, to);
+    if(hit) return Promise.resolve(hit);
+    viewGen++;
+    return new Promise(function(resolve){
+      if(viewPending) viewPending.resolve(null);      // 作废还没开始的旧请求
+      viewPending = {blob:blob, from:from, to:to, resolve:resolve};
+      if(!viewBusy) viewDrain();
+    });
+  }
+  async function viewDrain(){
+    if(viewBusy) return;
+    viewBusy = true;
+    try{
+      while(viewPending){
+        var job = viewPending; viewPending = null;
+        var buf = null;
+        try{ buf = await readSlice(job.blob, job.from, job.to); }
+        catch(e){ buf = null; }
+        if(buf) viewCache = {from:job.from, to:job.to, buf:buf};
+        job.resolve(buf);
+      }
+    } finally { viewBusy = false; }
+  }
+  // 画完后顺手预读下一段，连续下拉时多半能直接命中缓存（只在索引完成后做，避免和扫描抢磁盘）
+  function prefetchViewport(blob, to){
+    if(!ready || !blob) return;
+    var end = Math.min(blob.size, to + 512*1024);
+    if(end <= to) return;
+    var myGen = viewGen;
+    readSlice(blob, to, end).then(function(buf){
+      if(!buf) return;
+      if(myGen !== viewGen) return;    // 期间视口已经读过别的区间，这次预取作废
+      viewCache = {from:to, to:end, buf:buf};
+    }).catch(function(){});
+  }
   // ---------- 换行扫描 ----------
   // 单字节换行（UTF-8 / GBK / Big5 等）走 SWAR 位并行：一次读 4 字节，
   // 用位技巧同时定位 4 个可能的 0x0A。速度与行长无关（2GB 约 1.2s），
@@ -722,6 +787,37 @@
   function setProgress(p){ progressEl.style.width = (p*100).toFixed(1)+'%'; }
   function showProgress(on){ $('progress').style.visibility = on ? 'visible' : 'hidden'; }
 
+  // ---------- 载入提示 ----------
+  // 快速下拉时，界面要等磁盘读 + 解码 + 布局才能画出下一屏；这段时间如果什么都不显示，
+  // 看到的就是一片空白，分不清是"卡死了"还是"还在算"。
+  // 延迟 120ms 再出现：够快的渲染不会闪一下。
+  var loadTipTimer = 0, loadTipOn = false, loadTipMsg = '', indexPct = 0, wrapPct = 0;
+  function loadTipShow(msg, delay){
+    loadTipMsg = msg || '正在载入…';
+    if(loadTipOn){ $('loadTipText').textContent = loadTipMsg; return; }
+    if(loadTipTimer) return;                      // 已经在等显示了，消息会在显示时一起更新
+    loadTipTimer = setTimeout(function(){
+      loadTipTimer = 0; loadTipOn = true;
+      $('loadTipText').textContent = loadTipMsg;
+      $('loadTip').classList.add('on');
+    }, delay === undefined ? 120 : delay);
+  }
+  function loadTipHide(){
+    if(loadTipTimer){ clearTimeout(loadTipTimer); loadTipTimer = 0; }
+    if(loadTipOn){ loadTipOn = false; $('loadTip').classList.remove('on'); }
+  }
+  // 当前在忙什么：索引 / 折行布局 / 纯读取
+  function busyHint(){
+    if(wrapBuilding) return '正在计算折行布局 ' + Math.round(wrapPct*100) + '%';
+    if(!ready && file) return '正在建立索引 ' + Math.round(indexPct*100) + '%';
+    return '';
+  }
+  function loadTipFor(line){
+    var b = busyHint();
+    var t = '正在载入第 ' + fmtNum(line+1) + ' 行';
+    return b ? b + ' · ' + t : t;
+  }
+
   // ---------- 分块扫描，建立"行 -> 字节偏移"索引 ----------
   // 大文件优化点：
   //   1) 换行定位用 SWAR 位并行扫描，与行长无关，2GB 约 1.2s
@@ -765,6 +861,14 @@
       var buf = await item.promise;
       if(my !== session) return;
       pos = end;
+      // 界面正在等数据时，让后台扫描先把磁盘让出来（最多让 60ms，不拖慢索引太多），
+      // 否则用户快速下拉时视口读取会排在扫描请求后面，界面就一直是空白
+      if(viewPending || viewBusy){
+        var giveUp = performance.now() + 60;
+        while((viewPending || viewBusy) && performance.now() < giveUp){
+          await new Promise(function(r){ setTimeout(r, 0); });
+        }
+      }
       fillQueue();                               // 立刻补挂下一块，磁盘 IO 与扫描重叠
       var cur = new Uint8Array(buf);
       // 把上一块尾部残留拼到本块头部，保证跨块的换行序列不被漏掉
@@ -780,6 +884,7 @@
       scanEol(bytes, eol, ew, base, scanLen, anchor);
       carry = (end < f.size && ew > 1) ? bytes.slice(bytes.length - (ew-1)) : new Uint8Array(0);
       setProgress(pos / f.size);
+      indexPct = pos / f.size;
       setStatus('索引中 ' + (pos/f.size*100).toFixed(0) + '% · 已识别 ' + fmtNum(offCount-1) + ' 行 · 索引 ' + fmtSize(offMemBytes()));
 
       if(first){
@@ -917,6 +1022,7 @@
       }
       line = end;
       setProgress(line/count);
+      wrapPct = line/count;
       setStatus('换行布局计算中 ' + Math.round(line/count*100) + '%');
       await new Promise(function(r){ setTimeout(r,0); });
     }
@@ -991,7 +1097,9 @@
     var transformY = exact ? start*LINE_H : top - (BUFFER + frac)*LINE_H;
 
     var from = start * BPR, to = Math.min(file.size, end * BPR);
-    readSlice(file, from, to).then(function(buf){
+    loadTipShow('正在载入第 ' + fmtNum(start+1) + ' 行', 120);
+    readViewport(file, from, to).then(function(buf){
+      if(!buf){ loadTipHide(); return; }
       var bytes = new Uint8Array(buf);
       var html = [];
       for(var r=0; r<end-start; r++){
@@ -1016,6 +1124,7 @@
         if(rowIdx === base) currentLineText = addr + '  ' + cells.join(' ') + '  ' + ascii;
       }
       linesEl.innerHTML = html.join('');
+      loadTipHide();
       linesEl.style.transform = 'translateY(' + transformY + 'px)';
       linesEl.style.height = '';
       linesEl.style.overflow = '';
@@ -1042,11 +1151,17 @@
       var scaled = wrapScaled(), maxScroll = Math.max(1, MAX_H-viewH);
       if(scaled){
         // 超出浏览器高度上限：滚动条按比例定位到“行”，内容以真实行高从视口顶部铺开
+        // 注意：实际可滚动高度比 maxScroll 略大（渲染块自身也占高度），滚到底时 top 会超过
+        // maxScroll，算出的 anchor 会越过末行 -> 走进"可见范围为空"分支把内容清空，
+        // 表现就是滚到底一片空白。这里把 anchor 夹回有效范围。
         var anchor = Math.floor((top/maxScroll)*Math.max(0,count-1));
+        if(anchor > count-1) anchor = count-1;
+        if(anchor < 0) anchor = 0;
         start = Math.max(0, anchor - BUFFER);
         var acc = 0, e = anchor;
         while(e < count && acc < viewH){ acc += wrapBase ? wrapBase[e] : LINE_H; e++; }
         end = Math.min(count, e + BUFFER);
+        if(end <= start) end = Math.min(count, start + 1);   // 兜底：至少留一行，绝不留空
         transformY = top;
         spacerH = MAX_H;
       } else {
@@ -1068,8 +1183,7 @@
       spacerH = g.height;
     }
     if(end <= start){
-      // 可见范围为空：清内容但保持布局一致，避免出现整页空白
-      linesEl.innerHTML = '';
+      // 可见范围为空：保留上一帧的内容（清空反而会让整页变成一片空白），只修布局
       if(wrapping){
         canvas.classList.add('flow');
         linesEl.style.height = '';
@@ -1094,10 +1208,13 @@
     }
 
     var from = offGet(start), to = offGet(end);
+    // 读盘 + 解码这段时间最容易让人以为程序卡死，先把载入提示挂上
+    loadTipShow(loadTipFor(start), 120);
     var buf;
-    try { buf = await readSlice(file, from, to); }
-    catch(e){ return; }
-    if(token !== renderToken) return;
+    try { buf = await readViewport(file, from, to); }
+    catch(e){ loadTipHide(); return; }
+    if(token !== renderToken) return;      // 有更新的请求接手，提示由它负责关闭
+    if(!buf){ loadTipHide(); return; }
 
     var text = decoder.decode(buf);
     var parts = text.split('\n');
@@ -1115,6 +1232,7 @@
                 fmtNum(lnIdx+1) + '</span><span class="tx">' + body + '</span></div>');
     }
     linesEl.innerHTML = html.join('');
+    loadTipHide();                          // 内容已经画出来了，收起提示
 
     // 先定布局再量高度：宽度/布局不对，量到的折行高度就是错的
     var blockH = 0;
@@ -1126,6 +1244,14 @@
       linesEl.style.transform = 'none';
       linesEl.style.width = (scrollArea.clientWidth || 600) + 'px';
       canvas.style.width = '100%';
+      if(scaled){
+        // 比例模式（行数多到撑破浏览器高度上限）：内容钉在视口顶部，渲染块只露出视口那么多。
+        // 不裁的话，渲染块的真实高度比量到的会差几十像素，文档总高就会超出上限，
+        // 滚动位置在文件底部来回抖 -> 反复重排 -> 看到的就是一闪一闪的空白。
+        // 高度按视口高度取整，总高就严格等于 docH，滚动范围和比例映射始终对得上。
+        linesEl.style.height = viewH + 'px';
+        linesEl.style.overflow = 'hidden';
+      }
     } else {
       canvas.classList.remove('flow');
       linesEl.style.height = '';
@@ -1144,9 +1270,14 @@
     // 估算高度表和真实高度不一致时，会出现错行、整页空白或末行被裁，这里逐帧收敛。
     var dirty = false;
     if(wrapping){
-      for(var bi=0; bi<linesEl.children.length; bi++){
-        var bh = linesEl.children[bi].getBoundingClientRect().height;
-        if(bh > 0) blockH += bh;
+      // 直接量容器高度：比逐行相加更贴近浏览器实际的排版结果
+      var lh = linesEl.getBoundingClientRect().height;
+      if(lh > 0) blockH = lh;
+      else{
+        for(var bi=0; bi<linesEl.children.length; bi++){
+          var bh = linesEl.children[bi].getBoundingClientRect().height;
+          if(bh > 0) blockH += bh;
+        }
       }
     }
     if(wrapping && wrapBase && wrapMeasured){
@@ -1204,6 +1335,7 @@
     var lineNo = Math.min(count, Math.floor(scrollToLine(top, count)) + 1);
     posEl.textContent = '第 ' + fmtNum(lineNo) + ' / ' + fmtNum(count) + ' 行';
     if(!ready) posEl.textContent += '（索引中）';
+    prefetchViewport(file, to);              // 顺手预读下一段，连续下拉更跟手
   }
 
   // ---------- 打开 / 交互 ----------
@@ -1215,6 +1347,9 @@
     offReset(f.size);
     decoder = makeDecoder();
     pendingJump = 0; renderToken++; firstPaintMs = 0; indexMs = 0;
+    indexPct = 0; wrapPct = 0;
+    viewCache = null; viewPending = null;      // 换文件时丢掉上一个文件的读取缓存
+    loadTipHide();
     searchTerm = ''; searchFrom = 0; highlightLine = -1; $('find').value = '';
     wrapPrefix = null; wrapBase = null; wrapBuilding = false; wrapPending = false;
     t0 = performance.now();
@@ -1250,6 +1385,8 @@
     file = null;
     ready = false; totalLines = 0;
     wrapPrefix = null; wrapBase = null; wrapBuilding = false;
+    viewCache = null; viewPending = null;
+    loadTipHide();
     currentLineText = '';
     $('fileName').textContent = '未打开';
     $('fileSize').textContent = '';
@@ -1585,6 +1722,7 @@
   }
   function setView(v){
     viewMode = v;
+    loadTipHide();
     if(v !== 'text'){ // 十六进制/二进制按字节定长显示，自动关闭换行
       if(wrapMode){ wrapMode = false; $('wrap').checked = false; }
       wrapPrefix = null; wrapBase = null;
