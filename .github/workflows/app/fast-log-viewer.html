@@ -82,7 +82,10 @@
   #scrollArea{height:100%;overflow:auto;overflow-anchor:none;position:relative;background:#fff}
   #canvas{position:relative;min-width:100%}
   #spacer{width:1px}
+  #spacer2{width:1px}
   #lines{position:absolute;left:0;top:0;will-change:transform;min-height:1px;transform-origin:top left}
+  /* 自动换行改用「占位 + 正常流」布局：内容不会被自身 overflow 裁掉，也不会出现整页空白 */
+  #canvas.flow #lines{position:static;left:auto;top:auto;transform:none;will-change:auto}
   .row{
     display:flex;height:20px;line-height:20px;white-space:pre;width:100%;
     font:13px/20px Consolas,"Cascadia Mono","Courier New",monospace;
@@ -300,7 +303,7 @@
   </div>
   <div id="viewer" hidden>
     <div id="scrollArea">
-      <div id="canvas"><div id="spacer"></div><div id="lines"></div></div>
+      <div id="canvas"><div id="spacer"></div><div id="lines"></div><div id="spacer2"></div></div>
     </div>
   </div>
 </main>
@@ -447,6 +450,7 @@
   var $ = function(id){ return document.getElementById(id); };
   var fileInput = $('fileInput'), welcome = $('welcome'), viewer = $('viewer');
   var scrollArea = $('scrollArea'), canvas = $('canvas'), spacer = $('spacer'), linesEl = $('lines');
+  var spacer2 = $('spacer2');
   var statEl = $('stat'), progressEl = $('progress').firstElementChild, posEl = $('pos');
 
   var file = null, decoder = null, session = 0;
@@ -459,8 +463,9 @@
   var pendingJump = 0, renderToken = 0, rafPending = false;
   var t0 = 0, firstPaintMs = 0, indexMs = 0;
   var searchTerm = '', searchFrom = 0, searching = false, highlightLine = -1;
-  var wrapMode = false, wrapPrefix = null, wrapBuilding = false;
+  var wrapMode = false, wrapPrefix = null, wrapBuilding = false, wrapPending = false;
   var wrapBase = null;   // 每行真实显示高度，渲染后实测校准
+  var wrapMeasured = null;  // 标记哪些行已实测（1=已实测）
   var currentLineText = '';
 
   offsets[0] = 0;
@@ -521,18 +526,56 @@
 
   // ---------- 自动换行：为每行算显示高度，建立高度前缀表 ----------
   function wrapActive(){ return wrapMode && !!wrapPrefix; }
-  function visualLen(s){
-    var n = 0;
-    for(var i=0;i<s.length;i++) n += (s.charCodeAt(i) > 127) ? 2 : 1;
-    return n;
-  }
-  function measureCharWidth(){
+  // 字体度量：等宽 ASCII 与全角字分别实测。估算偏差会让“估算高度”与“真实高度”对不上，
+  // 表现为换行后错行、整页空白或末行被裁，这里改成按真实字宽换算。
+  var CHAR_W = 7.15, CJK_W = 14.3;
+  function measureFonts(){
     try{
-      var ctx = document.createElement('canvas').getContext('2d');
-      ctx.font = '13px Consolas,"Courier New",monospace';
-      var w = ctx.measureText('M').width;
-      return w > 0 ? w : 8;
-    }catch(e){ return 8; }
+      var probe = document.createElement('span');
+      probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;left:-9999px;top:0;padding:0;margin:0;font:13px/20px Consolas,"Cascadia Mono","Courier New",monospace';
+      document.body.appendChild(probe);
+      probe.textContent = new Array(101).join('M');
+      var w = probe.getBoundingClientRect().width/100;
+      probe.textContent = new Array(101).join('中');
+      var c = probe.getBoundingClientRect().width/100;
+      probe.textContent = '';
+      probe.parentNode.removeChild(probe);
+      if(w > 0) CHAR_W = w;
+      if(c > 0) CJK_W = c;
+    }catch(e){}
+    try{
+      if(!(CHAR_W > 0)){
+        var ctx = document.createElement('canvas').getContext('2d');
+        ctx.font = '13px Consolas,"Cascadia Mono","Courier New",monospace';
+        var cw = ctx.measureText('M').width;
+        CHAR_W = cw > 0 ? cw : 7.15;
+        CJK_W = CHAR_W*2;
+      }
+    }catch(e2){}
+    if(!(CJK_W > CHAR_W)) CJK_W = CHAR_W*2;
+  }
+  function measureCharWidth(){ return CHAR_W; }
+  function isWideChar(c){
+    return c>=0x1100 && (c<=0x115F || (c>=0x2E80 && c<=0xA4CF) || (c>=0xAC00 && c<=0xD7A3) ||
+           (c>=0xF900 && c<=0xFAFF) || (c>=0xFE30 && c<=0xFE6F) || (c>=0xFF00 && c<=0xFF60) || (c>=0xFFE0 && c<=0xFFE6));
+  }
+  // 一行文本的渲染宽度（像素）；tab 按 8 个字符宽计
+  function textWidthPx(s){
+    var w = 0;
+    for(var i=0;i<s.length;i++){
+      var c = s.charCodeAt(i);
+      if(c === 9) w += 8*CHAR_W;
+      else if(isWideChar(c)) w += CJK_W;
+      else w += CHAR_W;
+    }
+    return w;
+  }
+  // 正文列的真实可用宽度：容器宽 - 行号列 - 正文左右内边距
+  function textColumnWidth(){
+    var total = scrollArea.clientWidth || linesEl.clientWidth || 600;
+    var digits = String(Math.max(1, offCount-1)).length;
+    var lnW = digits*CHAR_W + 21;            // 行号列：左右 padding 10+10 + 右边框 1
+    return Math.max(60, total - lnW - 24);   // 正文左右 padding 12+12
   }
   function findRow(prefix, h){
     var lo = 0, hi = prefix.length-1;
@@ -652,9 +695,9 @@
     wrapBuilding = true;
     setProgress(0);
     showProgress(true);
-    var charW = measureCharWidth();
-    // 保守估计可用列数：宁可高估行数，也不要让实际内容撑高滚动区域
-    var cols = Math.max(10, Math.floor(Math.max(120, scrollArea.clientWidth-130)/charW));
+    measureFonts();
+    // 正文列真实可用宽度（像素）：按真实字宽换算每行占几屏，避免高度表与实际渲染对不上
+    var avail = textColumnWidth();
     var count = offCount-1;
     var prefix = new Float64Array(count+1);
     var base = new Float64Array(count);
@@ -670,8 +713,7 @@
       for(var i=0;i<end-line;i++){
         var s = parts[i] === undefined ? '' : parts[i];
         if(s.charCodeAt(s.length-1) === 13) s = s.slice(0,-1);
-        var rows = Math.ceil(visualLen(s)/cols);
-        if(rows < 1) rows = 1;
+        var rows = Math.max(1, Math.ceil(textWidthPx(s)/avail));
         if(rows > 2000) rows = 2000;   // 极端超长行，避免高度爆炸
         base[line+i] = rows*LINE_H;
         prefix[line+i+1] = prefix[line+i] + base[line+i];
@@ -684,6 +726,7 @@
     if(my !== session){ wrapBuilding = false; return; }
     wrapPrefix = prefix;
     wrapBase = base;
+    wrapMeasured = new Uint8Array(count);
     wrapBuilding = false;
     setProgress(1);
     showProgress(false);
@@ -827,7 +870,31 @@
       transformY = g.exact ? start*LINE_H : top - (BUFFER + frac)*LINE_H;
       spacerH = g.height;
     }
-    if(end <= start){ linesEl.innerHTML = ''; return; }
+    if(end <= start){
+      // 可见范围为空：清内容但保持布局一致，避免出现整页空白
+      linesEl.innerHTML = '';
+      if(wrapping){
+        canvas.classList.add('flow');
+        linesEl.style.height = '';
+        linesEl.style.overflow = '';
+        linesEl.style.transform = 'none';
+        linesEl.style.width = (scrollArea.clientWidth || 600) + 'px';
+        canvas.style.width = '100%';
+        var head0 = wrapScaled() ? top : (wrapPrefix[start] || 0);
+        spacer.style.height = head0 + 'px';
+        spacer2.style.height = Math.max(0, (wrapScaled() ? MAX_H : wrapTotal()) - head0) + 'px';
+      } else {
+        canvas.classList.remove('flow');
+        linesEl.style.height = '';
+        linesEl.style.overflow = '';
+        linesEl.style.width = Math.max(scrollArea.clientWidth, maxWidth) + 'px';
+        canvas.style.width = '100%';
+        linesEl.style.transform = 'translateY(0px)';
+        spacer.style.height = spacerH + 'px';
+        spacer2.style.height = '0px';
+      }
+      return;
+    }
 
     var from = offsets[start], to = offsets[end];
     var buf;
@@ -852,49 +919,87 @@
     }
     linesEl.innerHTML = html.join('');
 
-    // 实测校准：把估算的折行高度替换为浏览器真实渲染高度，让最后一行不再被裁
-    if(wrapping && wrapBase){
-      var dirty = false;
-      for(var ri=0; ri<linesEl.children.length; ri++){
-        var rowEl = linesEl.children[ri];
-        var li = Number(rowEl.getAttribute('data-ln'));
-        var realH = rowEl.getBoundingClientRect().height;
-        if(realH > 0 && Math.abs(realH - wrapBase[li]) > 0.5){
-          wrapBase[li] = realH;
-          dirty = true;
-        }
-      }
-      if(dirty){
-        var sum = 0;
-        for(var wi=0; wi<count; wi++){
-          sum += wrapBase[wi];
-          wrapPrefix[wi+1] = sum;
-        }
-        // 高度表已变，当前帧的定位已过期，重排一帧即可（下一帧不再 dirty）
-        scheduleRender();
-        return;
-      }
-    }
-
-    linesEl.style.transform = 'translateY(' + transformY + 'px)';
+    // 先定布局再量高度：宽度/布局不对，量到的折行高度就是错的
+    var blockH = 0;
     if(wrapping){
-      // 高度只到视口底：超出部分裁掉，不撑大 scrollHeight；底部时最后一行完整落在视口内
-      linesEl.style.height = (scrollArea.clientHeight || 600) + 'px';
-      linesEl.style.overflow = 'hidden';
-      linesEl.style.width = scrollArea.clientWidth + 'px';
+      // 换行：改成「占位 + 正常流」，内容按真实高度排在占位之后，不再被自身 overflow 裁切
+      canvas.classList.add('flow');
+      linesEl.style.height = '';
+      linesEl.style.overflow = '';
+      linesEl.style.transform = 'none';
+      linesEl.style.width = (scrollArea.clientWidth || 600) + 'px';
       canvas.style.width = '100%';
     } else {
+      canvas.classList.remove('flow');
       linesEl.style.height = '';
       linesEl.style.overflow = '';
       linesEl.style.width = Math.max(scrollArea.clientWidth, maxWidth) + 'px';
-      var need = Math.max(scrollArea.clientWidth, 90 + chars*8.5 + 40);
+      var need = Math.max(scrollArea.clientWidth, 90 + chars*CHAR_W + 40);
+      canvas.style.width = '100%';
       if(need > maxWidth){
         maxWidth = need;
         linesEl.style.width = need + 'px';
         canvas.style.width = need + 'px';
       }
     }
-    spacer.style.height = spacerH + 'px';
+
+    // 实测校准：把估算高度换成浏览器真实渲染高度，并把整体比例同步到还没渲染过的行。
+    // 估算高度表和真实高度不一致时，会出现错行、整页空白或末行被裁，这里逐帧收敛。
+    var dirty = false;
+    if(wrapping){
+      for(var bi=0; bi<linesEl.children.length; bi++){
+        var bh = linesEl.children[bi].getBoundingClientRect().height;
+        if(bh > 0) blockH += bh;
+      }
+    }
+    if(wrapping && wrapBase && wrapMeasured){
+      var measured = 0, estSum = 0, realSum = 0;
+      for(var ri=0; ri<linesEl.children.length; ri++){
+        var rowEl = linesEl.children[ri];
+        var li = Number(rowEl.getAttribute('data-ln'));
+        if(!(li >= 0) || li >= wrapBase.length) continue;
+        var realH = rowEl.getBoundingClientRect().height;
+        if(realH <= 0) continue;
+        measured++;
+        estSum += wrapBase[li];
+        realSum += realH;
+        if(Math.abs(realH - wrapBase[li]) > 0.5){
+          wrapBase[li] = realH;
+          dirty = true;
+        }
+        wrapMeasured[li] = 1;
+      }
+      if(measured > 0 && estSum > 0){
+        var ratio = realSum/estSum;
+        if(isFinite(ratio) && ratio > 0 && Math.abs(ratio-1) > 0.02){
+          for(var wi=0; wi<count; wi++){
+            if(!wrapMeasured[wi]) wrapBase[wi] = wrapBase[wi]*ratio;
+          }
+          dirty = true;
+        }
+      }
+      if(dirty){
+        var sum = 0;
+        for(var wj=0; wj<count; wj++){
+          sum += wrapBase[wj];
+          wrapPrefix[wj+1] = sum;
+        }
+        if(!scaled) transformY = wrapPrefix[start];   // 高度表变了，定位要跟着重算
+      }
+    }
+
+    if(wrapping){
+      // 上方占位 = 渲染块之前所有行的高度，下方占位补足剩余高度，滚动条总长保持稳定
+      var headH = scaled ? top : (wrapPrefix[start] || 0);
+      var docH = scaled ? MAX_H : wrapTotal();
+      spacer.style.height = headH + 'px';
+      spacer2.style.height = Math.max(0, docH - headH - blockH) + 'px';
+    } else {
+      linesEl.style.transform = 'translateY(' + transformY + 'px)';
+      spacer.style.height = spacerH + 'px';
+      spacer2.style.height = '0px';
+    }
+    if(dirty) scheduleRender();   // 高度表变了，下一帧重排一次
 
     if(!firstPaintMs){ firstPaintMs = performance.now() - t0; }
     var lineNo = Math.min(count, Math.floor(scrollToLine(top, count)) + 1);
@@ -912,7 +1017,7 @@
     decoder = makeDecoder();
     pendingJump = 0; renderToken++; firstPaintMs = 0; indexMs = 0;
     searchTerm = ''; searchFrom = 0; highlightLine = -1; $('find').value = '';
-    wrapPrefix = null; wrapBase = null; wrapBuilding = false;
+    wrapPrefix = null; wrapBase = null; wrapBuilding = false; wrapPending = false;
     t0 = performance.now();
     $('fileName').textContent = f.name;
     $('fileName').title = f.name;
@@ -920,6 +1025,8 @@
     scrollArea.scrollTop = 0;
     linesEl.innerHTML = '';
     spacer.style.height = '0px';
+    spacer2.style.height = '0px';
+    canvas.classList.remove('flow');
     linesEl.style.width = scrollArea.clientWidth + 'px';
     canvas.style.width = '100%';
     setProgress(0);
@@ -1411,12 +1518,15 @@
     wrapMode = this.checked;
     if(wrapMode){
       if(!ready){
-        setStatus('索引完成后再开启自动换行');
-        wrapMode = false; this.checked = false; updateMarks();
+        // 索引还没完成：先记下意图，索引结束后自动开启（buildIndex 末尾会接手）
+        wrapPending = true;
+        setStatus('索引完成后自动开启自动换行');
+        updateMarks();
         return;
       }
       if(!wrapPrefix) buildWrapIndex(); else scheduleRender();
     } else {
+      wrapPending = false;
       scheduleRender();
     }
     updateMarks();
