@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>秒开文本</title>
+<title>秒开文本 v__APP_VERSION__</title>
 <style>
   :root{
     --bg:#f6f7f9; --panel:#ffffff; --text:#1f2329; --muted:#8a9099;
@@ -59,6 +59,8 @@
   #find{width:132px}
   #jump{width:72px}
   .grow{flex:1;min-width:10px}
+  .verchip{font-size:11px;color:var(--muted);letter-spacing:.2px;padding:1px 7px;
+           border:1px solid var(--line);border-radius:9px;white-space:nowrap;user-select:none}
   label{color:#555;display:flex;align-items:center;gap:4px;font-size:12px}
   #tabBar{display:flex;align-items:flex-end;height:25px;padding-left:5px;background:#e8e8e8;overflow-x:auto;overflow-y:hidden}
   .tab{display:flex;align-items:center;gap:9px;height:21px;padding:0 9px;background:#f4f4f4;border:1px solid #c6c6c6;border-bottom:0;border-radius:3px 3px 0 0;font-size:12px;white-space:nowrap;color:#333}
@@ -289,6 +291,7 @@
       <option value="windows-1252">Windows-1252</option>
     </select>
     <div class="grow"></div>
+    <span id="verChip" class="verchip" title="当前版本">v__APP_VERSION__</span>
     <input id="wrap" type="checkbox" hidden>
   </div>
 
@@ -446,6 +449,8 @@
   var FIRST_CHUNK = 1024 * 1024;  // 首块只读 1MB，尽快出首屏
   var READ_LANES = 4;             // 并发读取路数：顺序读 2GB 要 6.9s，4 路并发只要 1.3s
   var WRAP_EXACT_MAX = 24 * 1024 * 1024;  // 换行索引：小于此大小逐行精确解码，大于此大小走采样估算
+  var WRAP_MAX_LINES = 20000000;       // 换行索引最多逐行处理的行数，超过则退化成等高行
+  var WRAP_CALIB_MAX = 8000000;        // 换行高度全表校准的行数上限，超过则只做逐行修正
   var LINE_H = 20;               // 行高，必须与 CSS .row 一致
   var BUFFER = 24;               // 上下预渲染行数
   var MAX_H = 16000000;          // 浏览器单元素高度上限约 16~33M px，超过则改用比例映射
@@ -461,7 +466,14 @@
   var viewMode = 'text';         // text / hex / bin 编辑方式
   var scrollUnit = 'line';       // line = 按行滚动 / page = 按页滚动
   var scrollLines = 1;           // 按行模式下每格滚轮滚动的行数（默认 1）
-  var offsets = new Float64Array(4096), offCount = 1;   // offsets[k] = 第 k 行的字节起点
+  // 行索引：分块存储。第 k 行的字节起点放在 offBlocks[k>>OFF_BITS][k&OFF_MASK]
+  // 分块而不是用一整块数组的原因：
+  //   1) 上亿行时一次性申请整块数组会直接失败（Invalid typed array length / 内存不足），
+  //      一旦抛异常索引就停在半路，界面看起来像"卡死"；
+  //   2) 整块数组翻倍扩容要把已有数据全复制一遍，分块后扩容只加新块，不搬数据；
+  //   3) 文件 < 4GB 时用 32 位偏移存字节位置，内存直接减半。
+  var OFF_BITS = 20, OFF_BLOCK = 1 << OFF_BITS, OFF_MASK = OFF_BLOCK - 1;   // 每块 1M 项
+  var offBlocks = [], offCount = 1, offU32 = true, offBlk = null, offBlkIdx = 0;
   var ready = false, totalLines = 0, maxWidth = 0;
   var pendingJump = 0, renderToken = 0, rafPending = false;
   var t0 = 0, firstPaintMs = 0, indexMs = 0;
@@ -471,7 +483,34 @@
   var wrapMeasured = null;  // 标记哪些行已实测（1=已实测）
   var currentLineText = '';
 
-  offsets[0] = 0;
+  offReset(0);
+
+  // ---------- 行索引：分块存取 ----------
+  function offReset(size){
+    offU32 = size <= 0xFFFFFFFF;        // 文件 < 4GB 用 32 位偏移
+    offBlk = offU32 ? new Uint32Array(OFF_BLOCK) : new Float64Array(OFF_BLOCK);
+    offBlocks = [offBlk];
+    offBlkIdx = 1; offCount = 1;
+    offBlk[0] = 0;
+  }
+  function offNextBlock(){
+    offBlk = offU32 ? new Uint32Array(OFF_BLOCK) : new Float64Array(OFF_BLOCK);
+    offBlocks.push(offBlk);
+    offBlkIdx = 0;
+  }
+  function offGet(i){
+    var b = i >> OFF_BITS;
+    if(b >= offBlocks.length) return -1;
+    return offBlocks[b][i & OFF_MASK];
+  }
+  function offPush(v){
+    if(offBlkIdx >= OFF_BLOCK) offNextBlock();
+    offBlk[offBlkIdx++] = v;
+    offCount++;
+  }
+  function offMemBytes(){
+    return offBlocks.length * (offU32 ? 4 : 8) * OFF_BLOCK;
+  }
 
   function fmtSize(n){
     if(n >= 1073741824) return (n/1073741824).toFixed(2)+' GB';
@@ -600,60 +639,69 @@
       r.readAsArrayBuffer(part);
     });
   }
-  // ---------- 换行扫描：TypedArray.indexOf 走浏览器原生 memchr，比逐字节 JS 循环快一个数量级 ----------
+  // ---------- 换行扫描 ----------
+  // 单字节换行（UTF-8 / GBK / Big5 等）走 SWAR 位并行：一次读 4 字节，
+  // 用位技巧同时定位 4 个可能的 0x0A。速度与行长无关（2GB 约 1.2s），
+  // 不会像"每行调一次 indexOf"那样在短行文件上退化到 5s 以上。
+  var LITTLE_ENDIAN = (function(){
+    try{ var b = new ArrayBuffer(4); new Uint32Array(b)[0] = 1; return new Uint8Array(b)[0] === 1; }
+    catch(e){ return true; }
+  })();
   // 多字节换行（UTF-16/32）里挑出唯一的非零字节当锚点，用它定位候选，再逐字节校验整条序列
   function eolAnchor(eol){
     for(var k=1;k<eol.length;k++){ if(eol[k] !== 0) return {byte:eol[k], pos:k}; }
     return {byte:eol[0], pos:0};
   }
-  // 估算换行字节的平均间距：间距太小说明是二进制密集数据，indexOf 的调用开销会反超逐字节扫描
-  function probeGap(bytes, anchorByte){
-    var lim = Math.min(bytes.length, 65536);
-    var n = 0, last = -1, gaps = 0;
-    var i = bytes.indexOf(anchorByte);
-    while(i >= 0 && i < lim && n < 64){
-      if(last >= 0) gaps += i - last;
-      last = i; n++;
-      i = bytes.indexOf(anchorByte, i+1);
-    }
-    if(n < 2) return 1e9;          // 64KB 内几乎没有换行，极稀疏
-    return gaps/(n-1);
-  }
-  // 在 bytes[0, scanLen) 中找出所有换行序列，行起始字节偏移写入 off
-  // estRows > 0 时按该预估量一次性扩容行索引，避免大数组反复翻倍复制
-  function scanEol(bytes, eol, base, off, cnt, scanLen, sparse, anchor, estRows){
-    var ew = eol.length, grown = false;
-    function ensure(n){
-      if(n < off.length) return off;
-      var want = off.length * 2;
-      if(!grown && estRows > want){ want = estRows; grown = true; }
-      var b = new Float64Array(want);
-      b.set(off);
-      off = b;
-      return off;
-    }
-    if(!sparse){
-      // 密集数据：逐字节扫描
-      for(var i=0;i<scanLen;i++){
-        var hit = true;
-        for(var k=0;k<ew;k++){ if(bytes[i+k] !== eol[k]){ hit = false; break; } }
-        if(hit){ off = ensure(cnt+1); off[cnt++] = base + i + ew; i += ew - 1; }
+  // 扫描 bytes[0, scanLen) 中的换行，把"下一行的起始字节偏移"写进行索引，返回新增行数
+  function scanEol(bytes, eol, ew, base, scanLen, anchor){
+    var n = 0, blk = offBlk, bi = offBlkIdx;
+    function put(v){                       // 写块；块满就接新块
+      if(bi >= OFF_BLOCK){
+        offBlocks.push(blk);
+        blk = offU32 ? new Uint32Array(OFF_BLOCK) : new Float64Array(OFF_BLOCK);
+        bi = 0;
       }
-      return {off:off, cnt:cnt};
+      blk[bi++] = v;
     }
-    // 稀疏数据：原生 indexOf 定位候选
-    var j = bytes.indexOf(anchor.byte);
-    while(j >= 0){
-      var s = j - anchor.pos;
-      if(s >= scanLen) break;
-      if(s >= 0 && s + ew <= bytes.length){
-        var ok = true;
-        for(var t=0;t<ew;t++){ if(bytes[s+t] !== eol[t]){ ok = false; break; } }
-        if(ok){ off = ensure(cnt+1); off[cnt++] = base + s + ew; }
+    if(ew === 1){
+      if(LITTLE_ENDIAN && (bytes.byteOffset & 3) === 0 && bytes.buffer.byteLength >= scanLen){
+        var lim = scanLen & ~3;
+        var words = new Uint32Array(bytes.buffer, bytes.byteOffset, lim >> 2);
+        for(var w=0; w<words.length; w++){
+          var x = words[w] ^ 0x0A0A0A0A;                              // 目标字节变成 0
+          var m = ~(((x & 0x7F7F7F7F) + 0x7F7F7F7F) | x) & 0x80808080;   // 精确标出为 0 的字节
+          while(m !== 0){
+            var low = m & -m;
+            put(base + (w<<2) + ((31 - Math.clz32(low)) >>> 3) + 1);
+            n++;
+            m ^= low;
+          }
+        }
+        for(var i=lim; i<scanLen; i++){       // 尾部不足 4 字节的部分
+          if(bytes[i] === 0x0A){ put(base+i+1); n++; }
+        }
+      } else {
+        for(var i2=0; i2<scanLen; i2++){
+          if(bytes[i2] === 0x0A){ put(base+i2+1); n++; }
+        }
       }
-      j = bytes.indexOf(anchor.byte, j+1);
+    } else {
+      // 多字节换行（UTF-16/32）：锚点字节定位候选，再校验整条序列
+      var j = bytes.indexOf(anchor.byte);
+      while(j >= 0){
+        var s = j - anchor.pos;
+        if(s >= scanLen) break;
+        if(s >= 0 && s + ew <= bytes.length){
+          var ok = true;
+          for(var t=0;t<ew;t++){ if(bytes[s+t] !== eol[t]){ ok = false; break; } }
+          if(ok){ put(base+s+ew); n++; }
+        }
+        j = bytes.indexOf(anchor.byte, j+1);
+      }
     }
-    return {off:off, cnt:cnt};
+    offBlk = blk; offBlkIdx = bi;
+    offCount += n;
+    return n;
   }
   // 编码元信息：宽字符编码的换行字节序列与宽度，决定行索引如何扫描
   function encInfo(enc){
@@ -674,18 +722,28 @@
   function setProgress(p){ progressEl.style.width = (p*100).toFixed(1)+'%'; }
   function showProgress(on){ $('progress').style.visibility = on ? 'visible' : 'hidden'; }
 
-  // ---------- 分块扫描，建立“行 -> 字节偏移”索引 ----------
+  // ---------- 分块扫描，建立"行 -> 字节偏移"索引 ----------
   // 大文件优化点：
-  //   1) 换行定位用 Uint8Array.indexOf（原生 memchr），替代逐字节 JS 循环
+  //   1) 换行定位用 SWAR 位并行扫描，与行长无关，2GB 约 1.2s
   //   2) 多路并发预取：Chromium 的 blob 顺序读是串行的，2GB 要 6.9 秒；4 路并发只要 1.3 秒
-  //   3) 扫完首块按比例预估总行数，一次性预分配行索引，避免大数组反复翻倍
+  //   3) 行索引分块存放，扩容不搬数据，也不会申请不出超大数组
   async function buildIndex(f, my){
+    try{
+      await buildIndexInner(f, my);
+    }catch(e){
+      if(my !== session) return;
+      ready = false;
+      showProgress(false);
+      setStatus('索引失败：' + ((e && e.message) || e) + ' · 请重新打开文件重试');
+      if(window.console && console.error) console.error(e);
+    }
+  }
+  async function buildIndexInner(f, my){
     var info = encInfo(encLabel);
     var eol = info.eol, ew = eol.length;           // 换行字节序列，宽字符编码长度 > 1
     var pos = 0, first = true;
     var carry = new Uint8Array(0);                 // 跨块残留：换行序列可能跨越块边界
     var anchor = eolAnchor(eol);
-    var estRows = 0;
     // 预取队列：始终保持 READ_LANES 块读取在飞，读完一块立刻补挂下一块
     var qStart = 0, queue = [];
     function fillQueue(){
@@ -717,21 +775,12 @@
         bytes.set(carry, 0); bytes.set(cur, carry.length);
         base = start - carry.length;
       }
-      var off = offsets, cnt = offCount;
       // 只扫描到本块结束位置，尾部 ew-1 字节留给下一块
       var scanLen = bytes.length - (end < f.size ? ew-1 : 0);
-      var sparse = probeGap(bytes, anchor.byte) >= 12;
-      var res = scanEol(bytes, eol, base, off, cnt, scanLen, sparse, anchor, estRows);
-      off = res.off; cnt = res.cnt;
-      offsets = off;                          // 扩容后回写全局行索引
-      // 扫完第一块就能推算全文件行数，后面按这个量一次性把行索引开够
-      if(estRows === 0 && end < f.size){
-        estRows = Math.ceil(Math.max(1, cnt-1) * f.size / end * 1.15) + 4096;
-      }
+      scanEol(bytes, eol, ew, base, scanLen, anchor);
       carry = (end < f.size && ew > 1) ? bytes.slice(bytes.length - (ew-1)) : new Uint8Array(0);
-      offCount = cnt;
       setProgress(pos / f.size);
-      setStatus('索引中 ' + (pos/f.size*100).toFixed(0) + '% · 已识别 ' + fmtNum(offCount-1) + ' 行');
+      setStatus('索引中 ' + (pos/f.size*100).toFixed(0) + '% · 已识别 ' + fmtNum(offCount-1) + ' 行 · 索引 ' + fmtSize(offMemBytes()));
 
       if(first){
         first = false;
@@ -747,11 +796,8 @@
       await new Promise(function(r){ setTimeout(r, 0); });
     }
     if(my !== session) return;
-    if(f.size > 0 && offsets[offCount-1] < f.size){
-      if(offCount === offsets.length){
-        var last = new Float64Array(offsets.length*2); last.set(offsets); offsets = last;
-      }
-      offsets[offCount++] = f.size;              // 末尾哨兵
+    if(f.size > 0 && offGet(offCount-1) < f.size){
+      offPush(f.size);                         // 末尾哨兵
     }
     totalLines = offCount - 1;
     ready = true;
@@ -759,7 +805,7 @@
     setProgress(1);
     if(!wrapMode) showProgress(false);   // 索引完成后不再显示进度条
     setStatus('索引完成 · ' + fmtSize(f.size) + ' · ' + fmtNum(totalLines) + ' 行 · ' +
-              (indexMs/1000).toFixed(2) + 's（首屏 ' + (firstPaintMs/1000).toFixed(2) + 's）');
+              (indexMs/1000).toFixed(2) + 's（首屏 ' + (firstPaintMs/1000).toFixed(2) + 's）· 索引 ' + fmtSize(offMemBytes()));
     scheduleRender();
     if(wrapMode) buildWrapIndex();
   }
@@ -795,6 +841,16 @@
   }
 
   async function buildWrapIndex(){
+    try{
+      await buildWrapIndexInner();
+    }catch(e){
+      wrapBuilding = false;
+      showProgress(false);
+      setStatus('换行布局失败：' + ((e && e.message) || e));
+      if(window.console && console.error) console.error(e);
+    }
+  }
+  async function buildWrapIndexInner(){
     if(!ready || wrapBuilding || !file) return;
     var my = session;
     wrapBuilding = true;
@@ -804,8 +860,19 @@
     // 正文列真实可用宽度（像素）：按真实字宽换算每行占几屏，避免高度表与实际渲染对不上
     var avail = textColumnWidth();
     var count = offCount-1;
+    // 行数太多时不再逐行建高度表：上千万行时高度表本身要吃掉几百 MB 到几个 GB，
+    // 申请失败就等于卡在"换行布局计算中"。这里退化成按等高行处理。
+    if(count > WRAP_MAX_LINES){
+      wrapPrefix = new Float64Array([0, count*LINE_H]);
+      wrapBase = null; wrapMeasured = null;
+      wrapBuilding = false;
+      setProgress(1); showProgress(false);
+      setStatus('自动换行已开启 · 文件超过 ' + fmtNum(WRAP_MAX_LINES) + ' 行，按等高行显示（不逐行折行）');
+      scheduleRender();
+      return;
+    }
     var prefix = new Float64Array(count+1);
-    var base = new Float64Array(count);
+    var base = new Uint32Array(count);      // 单行显示高度上限 2000*20=40000，32 位足够
     // 小文件逐行精确解码；大文件改走「多点采样标定 + 行字节长度」估算，
     // 否则光换行布局这一步就要把 2GB 文件再完整读一遍并解码，几十秒起步。
     var exact = file.size <= WRAP_EXACT_MAX;
@@ -822,7 +889,7 @@
       var end = Math.min(count, line+BATCH);
       if(exact){
         var buf;
-        try { buf = await readSlice(file, offsets[line], offsets[end]); }
+        try { buf = await readSlice(file, offGet(line), offGet(end)); }
         catch(e){ wrapBuilding = false; return; }
         if(my !== session){ wrapBuilding = false; return; }
         var parts = decoder.decode(buf).split('\n');
@@ -838,8 +905,8 @@
         // 估算：行字节数 × 采样得到的每字节像素宽。行偏移已在索引阶段算好，无需再读文件
         for(var j=0;j<end-line;j++){
           var li = line+j;
-          var nextOff = (li+1 < offCount) ? offsets[li+1] : file.size;
-          var blen = nextOff - offsets[li];
+          var nextOff = (li+1 < offCount) ? offGet(li+1) : file.size;
+          var blen = nextOff - offGet(li);
           if(blen < 0) blen = 0;
           var wpx = blen * pxPerByte;
           var r2 = Math.max(1, Math.ceil(wpx/avail));
@@ -1026,7 +1093,7 @@
       return;
     }
 
-    var from = offsets[start], to = offsets[end];
+    var from = offGet(start), to = offGet(end);
     var buf;
     try { buf = await readSlice(file, from, to); }
     catch(e){ return; }
@@ -1094,7 +1161,7 @@
         estSum += wrapBase[li];
         realSum += realH;
         if(Math.abs(realH - wrapBase[li]) > 0.5){
-          wrapBase[li] = realH;
+          wrapBase[li] = Math.round(realH);
           dirty = true;
         }
         wrapMeasured[li] = 1;
@@ -1103,11 +1170,13 @@
         var ratio = realSum/estSum;
         if(isFinite(ratio) && ratio > 0 && Math.abs(ratio-1) > 0.02){
           for(var wi=0; wi<count; wi++){
-            if(!wrapMeasured[wi]) wrapBase[wi] = wrapBase[wi]*ratio;
+            if(!wrapMeasured[wi]) wrapBase[wi] = Math.round(wrapBase[wi]*ratio);
           }
           dirty = true;
         }
       }
+      // 全表重算是 O(行数)，行数太多时每帧都做会把滚动拖垮，此时只保留逐行实测修正
+      if(dirty && count > WRAP_CALIB_MAX) dirty = false;
       if(dirty){
         var sum = 0;
         for(var wj=0; wj<count; wj++){
@@ -1143,7 +1212,7 @@
     var my = ++session;
     file = f;
     ready = false; totalLines = 0; offCount = 1; maxWidth = 0;
-    offsets = new Float64Array(4096); offsets[0] = 0;
+    offReset(f.size);
     decoder = makeDecoder();
     pendingJump = 0; renderToken++; firstPaintMs = 0; indexMs = 0;
     searchTerm = ''; searchFrom = 0; highlightLine = -1; $('find').value = '';
@@ -1236,7 +1305,7 @@
         var l = line + inflight.length * BATCH;
         if(l >= count) break;
         var e = Math.min(count, l + BATCH);
-        inflight.push({l:l, e:e, p: readSlice(file, offsets[l], offsets[e])});
+        inflight.push({l:l, e:e, p: readSlice(file, offGet(l), offGet(e))});
       }
     }
     scheduleMore();
@@ -1446,7 +1515,7 @@
     while(line < n && diffs.length < 100){
       if(cmpCancel) break;
       var endL = Math.min(n, line+BATCH);
-      var aBuf = await readSlice(file, offsets[line], offsets[endL]);
+      var aBuf = await readSlice(file, offGet(line), offGet(endL));
       var bBuf = await readSlice(cmpFileB, offs2[line], offs2[endL]);
       if(cmpCancel) break;
       var aParts = decoder.decode(aBuf).split('\n'), bParts = dec2.decode(bBuf).split('\n');
@@ -1502,7 +1571,7 @@
     wrapPrefix = null; wrapBase = null;
     // 换行字节宽度变了 → 行偏移索引失效，必须重建（宽字符 <-> 单字节）
     if(file && oldW !== encInfo(v).eol.length){
-      ready = false; offCount = 1; offsets = new Float64Array(4096); offsets[0] = 0;
+      ready = false; offReset(file.size);
       totalLines = 0;
       setProgress(0); showProgress(true);
       setStatus('字符集已切换为 ' + v + ' · 正在重建行索引…');
