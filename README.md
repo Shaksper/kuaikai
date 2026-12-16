@@ -20,6 +20,7 @@
 .github/
   workflows/
     build.yml            # GitHub Actions：Windows MSI + macOS DMG 自动打包
+    VERSION              # 版本号唯一来源（打包时注入页面并传给 --app-version）
     assets/              # 应用图标（放在 app 之外，避免被打进应用静态资源）
       icon-win.png      # Windows：蓝色圆角方块 + 闪电
       icon-mac.png      # macOS：满幅方块，交给 Pake 套用系统圆角遮罩
@@ -35,8 +36,8 @@
 
 ### 直接下载（Release）
 
-- [Windows · kuaikai-v1.0.2-windows.msi](https://github.com/Shaksper/kuaikai/releases/download/v1.0.2/kuaikai-v1.0.2-windows.msi)
-- [macOS · kuaikai-v1.0.2-macos.dmg](https://github.com/Shaksper/kuaikai/releases/download/v1.0.2/kuaikai-v1.0.2-macos.dmg)
+- [Windows · kuaikai-v1.0.3-windows.msi](https://github.com/Shaksper/kuaikai/releases/download/v1.0.3/kuaikai-v1.0.3-windows.msi)
+- [macOS · kuaikai-v1.0.3-macos.dmg](https://github.com/Shaksper/kuaikai/releases/download/v1.0.3/kuaikai-v1.0.3-macos.dmg)
 
 全部版本见 [Releases 页面](https://github.com/Shaksper/kuaikai/releases)。
 
@@ -54,13 +55,17 @@
 npm install -g pake-cli
 cd .github/workflows/app
 
+# 版本号取自 ../VERSION，同时注入页面并传给 --app-version
+VER=$(cat ../VERSION | tr -d '[:space:]')
+sed -i "s/__APP_VERSION__/$VER/g" index.html fast-log-viewer.html
+
 # Windows（中文应用名需指定安装语言，否则 WiX 代码页报错）
 pake . --name 秒开文本 --use-local-file --targets msi --installer-language zh-CN \
-  --app-version 1.0.2 --icon ../assets/icon-win.png
+  --app-version "$VER" --icon ../assets/icon-win.png
 
 # macOS
 pake . --name 秒开文本 --use-local-file --targets dmg \
-  --app-version 1.0.2 --icon ../assets/icon-mac.png
+  --app-version "$VER" --icon ../assets/icon-mac.png
 ```
 
 macOS 也可直接双击 `build-mac.command`，脚本会自动装好 Node / Rust / pake-cli 并生成 `.dmg`。
@@ -69,6 +74,7 @@ macOS 也可直接双击 `build-mac.command`，脚本会自动装好 Node / Rust
 
 ## 更新记录
 
+- **v1.0.3**：版本号改为构建时从 `.github/workflows/VERSION` 注入，「关于」对话框显示的版本与安装包版本始终一致（此前一直固定显示「版本 1.0」）。
 - **v1.0.2**：程序图标改为应用自己的闪电 logo（此前打包未指定图标，用的是 Pake 默认的母婴头像图标）；安装包版本号同步为 1.0.2。
 - **v1.0.1**：修复开启「自动换行」后打开 Markdown 等长行文档时页面错乱（空白、行被裁切、错行）。折行高度改用真实字体度量计算，折行块渲染由「绝对定位 + transform」改为「占位 + 正常流」，高度表按实测逐帧收敛；行索引未完成时勾选自动换行，索引结束后自动生效。
 - **v1.0.0**：首个公开版本。
