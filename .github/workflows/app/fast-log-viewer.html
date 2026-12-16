@@ -1091,6 +1091,7 @@
   }
   // 内容还没画出来之前，把滚动条按回已绘制内容的位置
   function lockToView(){
+    selfTop = null;
     if(Math.abs(scrollArea.scrollTop - viewTop) < 0.5) return;
     scrollArea.scrollTop = viewTop;
     selfTop = scrollArea.scrollTop;   // 标记是自己写的：回弹引起的 scroll 事件要认出来
@@ -1099,6 +1100,7 @@
   var syncRetry = 0;
   function syncScrollBar(){
     var t = Math.max(0, wantTop);
+    selfTop = null;
     if(Math.abs(scrollArea.scrollTop - t) > 0.5){
       scrollArea.scrollTop = t;
       selfTop = scrollArea.scrollTop;
