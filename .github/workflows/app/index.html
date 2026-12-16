@@ -442,7 +442,9 @@
 (function(){
   'use strict';
 
-  var CHUNK = 4 * 1024 * 1024;   // 每次读取 4MB
+  var CHUNK = 16 * 1024 * 1024;   // 每次读取 16MB：大文件下 IO 吞吐更好，也减少 await 次数
+  var FIRST_CHUNK = 1024 * 1024;  // 首块只读 1MB，尽快出首屏
+  var WRAP_EXACT_MAX = 24 * 1024 * 1024;  // 换行索引：小于此大小逐行精确解码，大于此大小走采样估算
   var LINE_H = 20;               // 行高，必须与 CSS .row 一致
   var BUFFER = 24;               // 上下预渲染行数
   var MAX_H = 16000000;          // 浏览器单元素高度上限约 16~33M px，超过则改用比例映射
@@ -597,6 +599,61 @@
       r.readAsArrayBuffer(part);
     });
   }
+  // ---------- 换行扫描：TypedArray.indexOf 走浏览器原生 memchr，比逐字节 JS 循环快一个数量级 ----------
+  // 多字节换行（UTF-16/32）里挑出唯一的非零字节当锚点，用它定位候选，再逐字节校验整条序列
+  function eolAnchor(eol){
+    for(var k=1;k<eol.length;k++){ if(eol[k] !== 0) return {byte:eol[k], pos:k}; }
+    return {byte:eol[0], pos:0};
+  }
+  // 估算换行字节的平均间距：间距太小说明是二进制密集数据，indexOf 的调用开销会反超逐字节扫描
+  function probeGap(bytes, anchorByte){
+    var lim = Math.min(bytes.length, 65536);
+    var n = 0, last = -1, gaps = 0;
+    var i = bytes.indexOf(anchorByte);
+    while(i >= 0 && i < lim && n < 64){
+      if(last >= 0) gaps += i - last;
+      last = i; n++;
+      i = bytes.indexOf(anchorByte, i+1);
+    }
+    if(n < 2) return 1e9;          // 64KB 内几乎没有换行，极稀疏
+    return gaps/(n-1);
+  }
+  // 在 bytes[0, scanLen) 中找出所有换行序列，行起始字节偏移写入 off
+  // estRows > 0 时按该预估量一次性扩容行索引，避免大数组反复翻倍复制
+  function scanEol(bytes, eol, base, off, cnt, scanLen, sparse, anchor, estRows){
+    var ew = eol.length, grown = false;
+    function ensure(n){
+      if(n < off.length) return off;
+      var want = off.length * 2;
+      if(!grown && estRows > want){ want = estRows; grown = true; }
+      var b = new Float64Array(want);
+      b.set(off);
+      off = b;
+      return off;
+    }
+    if(!sparse){
+      // 密集数据：逐字节扫描
+      for(var i=0;i<scanLen;i++){
+        var hit = true;
+        for(var k=0;k<ew;k++){ if(bytes[i+k] !== eol[k]){ hit = false; break; } }
+        if(hit){ off = ensure(cnt+1); off[cnt++] = base + i + ew; i += ew - 1; }
+      }
+      return {off:off, cnt:cnt};
+    }
+    // 稀疏数据：原生 indexOf 定位候选
+    var j = bytes.indexOf(anchor.byte);
+    while(j >= 0){
+      var s = j - anchor.pos;
+      if(s >= scanLen) break;
+      if(s >= 0 && s + ew <= bytes.length){
+        var ok = true;
+        for(var t=0;t<ew;t++){ if(bytes[s+t] !== eol[t]){ ok = false; break; } }
+        if(ok){ off = ensure(cnt+1); off[cnt++] = base + s + ew; }
+      }
+      j = bytes.indexOf(anchor.byte, j+1);
+    }
+    return {off:off, cnt:cnt};
+  }
   // 编码元信息：宽字符编码的换行字节序列与宽度，决定行索引如何扫描
   function encInfo(enc){
     switch(enc){
@@ -617,44 +674,50 @@
   function showProgress(on){ $('progress').style.visibility = on ? 'visible' : 'hidden'; }
 
   // ---------- 分块扫描，建立“行 -> 字节偏移”索引 ----------
+  // 大文件优化点：
+  //   1) 换行定位用 Uint8Array.indexOf（原生 memchr），替代逐字节 JS 循环
+  //   2) 预取流水线：读下一块的同时扫描当前块，磁盘 IO 与 CPU 计算重叠
+  //   3) 扫完首块按比例预估总行数，一次性预分配行索引，避免大数组反复翻倍
   async function buildIndex(f, my){
     var info = encInfo(encLabel);
     var eol = info.eol, ew = eol.length;           // 换行字节序列，宽字符编码长度 > 1
     var pos = 0, first = true;
     var carry = new Uint8Array(0);                 // 跨块残留：换行序列可能跨越块边界
+    var anchor = eolAnchor(eol);
+    var estRows = 0;
+    // 预取：先把第一块读起来，之后每扫完一块就把下一块挂上，IO 与扫描并行
+    var pending = f.size > 0 ? readSlice(f, 0, Math.min(FIRST_CHUNK, f.size)) : null;
     while(pos < f.size){
       if(my !== session) return;                 // 用户打开了别的文件，放弃旧任务
-      var end = Math.min(pos + CHUNK, f.size);
-      var buf = await readSlice(f, pos, end);
+      var start = pos;
+      var span = (start === 0) ? FIRST_CHUNK : CHUNK;
+      var end = Math.min(start + span, f.size);
+      var buf = await pending;
       if(my !== session) return;
+      pos = end;
+      pending = pos < f.size ? readSlice(f, pos, Math.min(pos + CHUNK, f.size)) : null;
       var cur = new Uint8Array(buf);
       // 把上一块尾部残留拼到本块头部，保证跨块的换行序列不被漏掉
       var bytes = cur;
-      var base = pos;
+      var base = start;
       if(carry.length){
         bytes = new Uint8Array(carry.length + cur.length);
         bytes.set(carry, 0); bytes.set(cur, carry.length);
-        base = pos - carry.length;
+        base = start - carry.length;
       }
       var off = offsets, cnt = offCount;
       // 只扫描到本块结束位置，尾部 ew-1 字节留给下一块
       var scanLen = bytes.length - (end < f.size ? ew-1 : 0);
-      for(var i=0; i<scanLen; i++){
-        var hit = true;
-        for(var k=0; k<ew; k++){ if(bytes[i+k] !== eol[k]){ hit = false; break; } }
-        if(hit){
-          if(cnt === off.length){
-            var bigger = new Float64Array(off.length * 2);
-            bigger.set(off);
-            off = bigger; offsets = off;
-          }
-          off[cnt++] = base + i + ew;
-          i += ew - 1;
-        }
+      var sparse = probeGap(bytes, anchor.byte) >= 12;
+      var res = scanEol(bytes, eol, base, off, cnt, scanLen, sparse, anchor, estRows);
+      off = res.off; cnt = res.cnt;
+      offsets = off;                          // 扩容后回写全局行索引
+      // 扫完第一块就能推算全文件行数，后面按这个量一次性把行索引开够
+      if(estRows === 0 && end < f.size){
+        estRows = Math.ceil(Math.max(1, cnt-1) * f.size / end * 1.15) + 4096;
       }
       carry = (end < f.size && ew > 1) ? bytes.slice(bytes.length - (ew-1)) : new Uint8Array(0);
       offCount = cnt;
-      pos = end;
       setProgress(pos / f.size);
       setStatus('索引中 ' + (pos/f.size*100).toFixed(0) + '% · 已识别 ' + fmtNum(offCount-1) + ' 行');
 
@@ -689,6 +752,36 @@
     if(wrapMode) buildWrapIndex();
   }
 
+  // 采样标定：取文件头/中/尾各 1MB 精确测量，算出「平均每字节对应多少像素宽」
+  // 大文件换行高度估算的依据，避免为了算高度把整个文件解码一遍
+  async function samplePxPerByte(my){
+    var info = encInfo(encLabel);
+    var w = info.w || 1;
+    var span = 1024*1024;
+    var points = [0];
+    if(file.size > 8*1024*1024) points.push(Math.floor(file.size/2));
+    if(file.size > 16*1024*1024) points.push(file.size - span);
+    var totalPx = 0, totalBytes = 0;
+    for(var p=0;p<points.length;p++){
+      if(my !== session) return 0;
+      var from = Math.max(0, points[p]);
+      from -= (from % w);                             // 宽字符编码必须字节对齐，否则解码整体错位
+      var to = Math.min(file.size, from + span);
+      to -= ((to - from) % w);
+      if(to <= from) continue;
+      var buf = await readSlice(file, from, to);
+      if(my !== session) return 0;
+      var text = decoder.decode(buf);
+      var parts = text.split('\n');
+      var px = 0;
+      for(var i=0;i<parts.length;i++) px += textWidthPx(parts[i]);
+      totalPx += px;
+      totalBytes += (to - from);
+    }
+    if(totalBytes <= 0) return 0;
+    return totalPx/totalBytes;
+  }
+
   async function buildWrapIndex(){
     if(!ready || wrapBuilding || !file) return;
     var my = session;
@@ -701,22 +794,47 @@
     var count = offCount-1;
     var prefix = new Float64Array(count+1);
     var base = new Float64Array(count);
-    var BATCH = 2000, line = 0;
+    // 小文件逐行精确解码；大文件改走「多点采样标定 + 行字节长度」估算，
+    // 否则光换行布局这一步就要把 2GB 文件再完整读一遍并解码，几十秒起步。
+    var exact = file.size <= WRAP_EXACT_MAX;
+    var pxPerByte = 0;
+    if(!exact){
+      try { pxPerByte = await samplePxPerByte(my); }
+      catch(e){ pxPerByte = 0; }
+      if(my !== session){ wrapBuilding = false; return; }
+      if(!(pxPerByte > 0)) pxPerByte = CHAR_W;
+    }
+    var BATCH = exact ? 2000 : 100000, line = 0;
     while(line < count){
       if(my !== session){ wrapBuilding = false; return; }
       var end = Math.min(count, line+BATCH);
-      var buf;
-      try { buf = await readSlice(file, offsets[line], offsets[end]); }
-      catch(e){ wrapBuilding = false; return; }
-      if(my !== session){ wrapBuilding = false; return; }
-      var parts = decoder.decode(buf).split('\n');
-      for(var i=0;i<end-line;i++){
-        var s = parts[i] === undefined ? '' : parts[i];
-        if(s.charCodeAt(s.length-1) === 13) s = s.slice(0,-1);
-        var rows = Math.max(1, Math.ceil(textWidthPx(s)/avail));
-        if(rows > 2000) rows = 2000;   // 极端超长行，避免高度爆炸
-        base[line+i] = rows*LINE_H;
-        prefix[line+i+1] = prefix[line+i] + base[line+i];
+      if(exact){
+        var buf;
+        try { buf = await readSlice(file, offsets[line], offsets[end]); }
+        catch(e){ wrapBuilding = false; return; }
+        if(my !== session){ wrapBuilding = false; return; }
+        var parts = decoder.decode(buf).split('\n');
+        for(var i=0;i<end-line;i++){
+          var s = parts[i] === undefined ? '' : parts[i];
+          if(s.charCodeAt(s.length-1) === 13) s = s.slice(0,-1);
+          var rows = Math.max(1, Math.ceil(textWidthPx(s)/avail));
+          if(rows > 2000) rows = 2000;   // 极端超长行，避免高度爆炸
+          base[line+i] = rows*LINE_H;
+          prefix[line+i+1] = prefix[line+i] + base[line+i];
+        }
+      } else {
+        // 估算：行字节数 × 采样得到的每字节像素宽。行偏移已在索引阶段算好，无需再读文件
+        for(var j=0;j<end-line;j++){
+          var li = line+j;
+          var nextOff = (li+1 < offCount) ? offsets[li+1] : file.size;
+          var blen = nextOff - offsets[li];
+          if(blen < 0) blen = 0;
+          var wpx = blen * pxPerByte;
+          var r2 = Math.max(1, Math.ceil(wpx/avail));
+          if(r2 > 2000) r2 = 2000;
+          base[li] = r2*LINE_H;
+          prefix[li+1] = prefix[li] + base[li];
+        }
       }
       line = end;
       setProgress(line/count);
@@ -1098,7 +1216,7 @@
       setStatus('已搜到末尾，从头继续…');
     }
     searching = true;
-    var found = -1, line = searchFrom, BATCH = 500;
+    var found = -1, line = searchFrom, BATCH = 4096;
     while(line < count){
       if(my !== session){ searching = false; return; }
       var endLine = Math.min(count, line + BATCH);

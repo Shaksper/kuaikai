@@ -36,8 +36,8 @@
 
 ### 直接下载（Release）
 
-- [Windows · kuaikai-v1.0.3-windows.msi](https://github.com/Shaksper/kuaikai/releases/download/v1.0.3/kuaikai-v1.0.3-windows.msi)
-- [macOS · kuaikai-v1.0.3-macos.dmg](https://github.com/Shaksper/kuaikai/releases/download/v1.0.3/kuaikai-v1.0.3-macos.dmg)
+- [Windows · kuaikai-v1.1.0-windows.msi](https://github.com/Shaksper/kuaikai/releases/download/v1.1.0/kuaikai-v1.1.0-windows.msi)
+- [macOS · kuaikai-v1.1.0-macos.dmg](https://github.com/Shaksper/kuaikai/releases/download/v1.1.0/kuaikai-v1.1.0-macos.dmg)
 
 全部版本见 [Releases 页面](https://github.com/Shaksper/kuaikai/releases)。
 
@@ -74,6 +74,7 @@ macOS 也可直接双击 `build-mac.command`，脚本会自动装好 Node / Rust
 
 ## 更新记录
 
+- **v1.1.0**：大文件打开性能优化。行索引扫描改用 `Uint8Array.indexOf`（浏览器原生 memchr）定位换行，替代逐字节 JS 循环；读取与扫描并行流水；行索引按比例一次性预分配。2GB 文本的打开索引耗时从约 9 秒降到约 2.6 秒，且全程界面不卡顿。开启「自动换行」时，大文件不再把整个文件重新读一遍解码，改为多点采样标定后按行字节长度估算折行高度（2GB 文件的换行布局从几十秒降到不到 1 秒），并继续由渲染时的实测高度逐帧校准。
 - **v1.0.3**：版本号改为构建时从 `.github/workflows/VERSION` 注入，「关于」对话框显示的版本与安装包版本始终一致（此前一直固定显示「版本 1.0」）。
 - **v1.0.2**：程序图标改为应用自己的闪电 logo（此前打包未指定图标，用的是 Pake 默认的母婴头像图标）；安装包版本号同步为 1.0.2。
 - **v1.0.1**：修复开启「自动换行」后打开 Markdown 等长行文档时页面错乱（空白、行被裁切、错行）。折行高度改用真实字体度量计算，折行块渲染由「绝对定位 + transform」改为「占位 + 正常流」，高度表按实测逐帧收敛；行索引未完成时勾选自动换行，索引结束后自动生效。
