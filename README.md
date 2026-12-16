@@ -30,6 +30,15 @@
 
 ## 获取安装包
 
+### 直接下载（Release）
+
+- [Windows · kuaikai-v1.0.0-windows.msi](https://github.com/Shaksper/kuaikai/releases/download/v1.0.0/kuaikai-v1.0.0-windows.msi)
+- [macOS · kuaikai-v1.0.0-macos.dmg](https://github.com/Shaksper/kuaikai/releases/download/v1.0.0/kuaikai-v1.0.0-macos.dmg)
+
+全部版本见 [Releases 页面](https://github.com/Shaksper/kuaikai/releases)。
+
+### 从 Actions 构建
+
 1. 打开仓库的 **Actions** 页面，选择 **打包秒开文本 (Windows + macOS)**，点 **Run workflow**（推送到 `main` 也会自动触发）。
 2. 构建完成后，在该次运行页面底部 **Artifacts** 下载：
    - `秒开文本-Windows` → 解压得到 `.msi`
