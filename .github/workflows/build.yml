@@ -49,8 +49,12 @@ jobs:
         run: |
           VER=$(cat ../VERSION | tr -d '[:space:]')
           echo "构建版本 $VER"
-          sed -i "s/__APP_VERSION__/$VER/g" index.html fast-log-viewer.html
-          grep -n "__APP_VERSION__" index.html fast-log-viewer.html && exit 1 || true
+          # 用 -i.bak 兼容 macOS 的 BSD sed（GNU sed 也支持该写法）
+          sed -i.bak "s/__APP_VERSION__/$VER/g" index.html fast-log-viewer.html
+          rm -f index.html.bak fast-log-viewer.html.bak
+          if grep -q "__APP_VERSION__" index.html fast-log-viewer.html; then
+            echo "版本号占位符未被替换"; exit 1
+          fi
 
       - name: 打包 Windows MSI
         if: matrix.os == 'windows-latest'

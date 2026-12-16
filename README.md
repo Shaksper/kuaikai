@@ -57,7 +57,7 @@ cd .github/workflows/app
 
 # 版本号取自 ../VERSION，同时注入页面并传给 --app-version
 VER=$(cat ../VERSION | tr -d '[:space:]')
-sed -i "s/__APP_VERSION__/$VER/g" index.html fast-log-viewer.html
+sed -i.bak "s/__APP_VERSION__/$VER/g" index.html fast-log-viewer.html && rm -f *.bak
 
 # Windows（中文应用名需指定安装语言，否则 WiX 代码页报错）
 pake . --name 秒开文本 --use-local-file --targets msi --installer-language zh-CN \
