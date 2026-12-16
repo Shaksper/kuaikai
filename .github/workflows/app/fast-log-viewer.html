@@ -494,6 +494,16 @@
   var offBlocks = [], offCount = 1, offU32 = true, offBlk = null, offBlkIdx = 0;
   var ready = false, totalLines = 0, maxWidth = 0;
   var pendingJump = 0, renderToken = 0, rafPending = false;
+  // ---------- 滚动位置：内容与滚动条必须始终对齐 ----------
+  // 拆成三个量：
+  //   viewTop —— 当前屏幕上已经画出来的内容对应的位置（滚动条停靠点）
+  //   wantTop —— 用户想去的位置（内容还没画出来前，滚动条不许离开 viewTop）
+  //   selfTop —— 程序自己写进去的滚动位置，用来区分"用户滑动"和"我们挪的"
+  // 以前读盘/解码那段时间里，滚动条会先滑到目标位置，屏幕上的内容却还停在原处，
+  // 用户看到的就是"滚动条在动、画面空白"。现在等待期间滚动条锁在已绘制内容上，
+  // 用户的去意记在 wantTop，内容画好的那一刻两者一起到位。
+  var viewTop = 0, wantTop = 0, selfTop = null;
+  var wantLine = 0;      // >0 表示"要去第 N 行"，等索引齐了再换算成精确位置
   var t0 = 0, firstPaintMs = 0, indexMs = 0;
   var searchTerm = '', searchFrom = 0, searching = false, highlightLine = -1;
   var wrapMode = false, wrapPrefix = null, wrapBuilding = false, wrapPending = false;
@@ -895,7 +905,9 @@
       }
       if(pendingJump && pendingJump <= offCount-1){
         var target = pendingJump; pendingJump = 0;
-        scrollArea.scrollTop = lineToScroll(target, offCount-1);
+        // 先按当前已知的行数粗定位（能马上看到反馈），索引齐了再按最终行数校准一次
+        wantLine = target;
+        gotoTop(lineToScroll(target, offCount-1));
       }
       // 让出主线程，保证滚动/进度条不掉帧
       await new Promise(function(r){ setTimeout(r, 0); });
@@ -906,6 +918,11 @@
     }
     totalLines = offCount - 1;
     ready = true;
+    if(wantLine > 0){
+      // 索引完成，行数确定了，按最终行数把跳转位置算准
+      wantTop = lineToScroll(wantLine, totalLines);
+      wantLine = 0;
+    }
     indexMs = performance.now() - t0;
     setProgress(1);
     if(!wrapMode) showProgress(false);   // 索引完成后不再显示进度条
@@ -1044,6 +1061,58 @@
     requestAnimationFrame(function(){ rafPending = false; render(); });
   }
 
+  // ---------- 滚动锁定：等待期间滚动条不许滑动 ----------
+  // 规则很简单：滚动条永远停在"已经画出来的内容"对应的位置（viewTop）。
+  // 用户拖动滚动条 -> 记下意图（wantTop）-> 滚动条弹回 viewTop ->
+  // 去读 wantTop 处的内容 -> 画好之后滚动条和内容一起到位。
+  // 于是任何时刻"滚动条位置"和"屏幕上的内容"都指向同一处，空白窗口从根上没了。
+  function clampTop(v, count){
+    var viewH = scrollArea.clientHeight || 600;
+    var max;
+    if(wrapActive()){
+      max = wrapScaled() ? Math.max(1, MAX_H - viewH) : Math.max(1, wrapTotal() - viewH);
+    } else {
+      max = scrollGeometry(count).maxScroll;
+    }
+    return Math.max(0, Math.min(v, max));
+  }
+  // 记下"想去的位置"，等内容画好了再连滚动条一起挪过去
+  function gotoTop(v){
+    wantTop = Math.max(0, v);
+    scheduleRender();
+  }
+  // 换文件 / 切换视图：滚动位置整体归零
+  function resetTop(){
+    wantTop = 0; viewTop = 0; wantLine = 0;
+    if(Math.abs(scrollArea.scrollTop) > 0.5){
+      scrollArea.scrollTop = 0;
+      selfTop = 0;
+    }
+  }
+  // 内容还没画出来之前，把滚动条按回已绘制内容的位置
+  function lockToView(){
+    if(Math.abs(scrollArea.scrollTop - viewTop) < 0.5) return;
+    scrollArea.scrollTop = viewTop;
+    selfTop = scrollArea.scrollTop;   // 标记是自己写的：回弹引起的 scroll 事件要认出来
+  }
+  // 内容画好后，滚动条跟着一起到位（两者必须同时变化，中间不能有"条动了内容没动"的空档）
+  var syncRetry = 0;
+  function syncScrollBar(){
+    var t = Math.max(0, wantTop);
+    if(Math.abs(scrollArea.scrollTop - t) > 0.5){
+      scrollArea.scrollTop = t;
+      selfTop = scrollArea.scrollTop;
+      if(Math.abs(scrollArea.scrollTop - t) > 0.5){
+        wantTop = scrollArea.scrollTop;  // 被浏览器夹到了合法范围的边界，内容也得跟着挪
+        if(syncRetry++ < 3) return true; // 还需要再画一次（最多几次，防止来回抖）
+        t = wantTop;
+      }
+    }
+    syncRetry = 0;
+    viewTop = wantTop;
+    return false;
+  }
+
   // 行数极大时，元素高度会撞到浏览器上限，改用“滚动条比例 -> 行号”映射
   function scrollGeometry(count){
     var viewH = scrollArea.clientHeight || 600;
@@ -1087,7 +1156,9 @@
     var exact = exactH <= MAX_H;
     var gH = exact ? exactH : MAX_H;
     var maxScroll = Math.max(1, gH - viewH);
-    var top = Math.max(0, scrollArea.scrollTop);
+    // 和文本视图一样：读的是"用户想去的位置"，滚动条等画完再一起到位
+    var top = Math.max(0, Math.min(wantTop, maxScroll));
+    wantTop = top;
     var raw = exact ? top/LINE_H : (top/maxScroll)*Math.max(0, count-1);
     var base = Math.max(0, Math.min(Math.floor(raw), count-1));
     var frac = raw - Math.floor(raw);
@@ -1125,11 +1196,14 @@
       }
       linesEl.innerHTML = html.join('');
       loadTipHide();
+      canvas.classList.remove('flow');    // 字节视图不走"占位+正常流"，否则总高度会算错
       linesEl.style.transform = 'translateY(' + transformY + 'px)';
       linesEl.style.height = '';
       linesEl.style.overflow = '';
       linesEl.style.width = 'max-content';
       spacer.style.height = gH + 'px';
+      spacer2.style.height = '0px';      // 字节视图用不到下半段占位，别把总高度撑歪
+      if(syncScrollBar()) scheduleRender();
       var lineNo = Math.min(count, Math.floor(raw) + 1);
       posEl.textContent = '字节 ' + fmtNum(from) + '–' + fmtNum(to-1) + ' · 第 ' + fmtNum(lineNo) + '/' + fmtNum(count) + ' 行';
       if(!ready) posEl.textContent += '（索引中）';
@@ -1143,7 +1217,10 @@
     var token = ++renderToken;
     var count = Math.max(1, offCount - 1);
     var viewLines = Math.ceil(scrollArea.clientHeight / LINE_H) + 2;
-    var top = Math.max(0, scrollArea.scrollTop);
+    // 目标位置来自用户意图（wantTop），不是滚动条当前位置：
+    // 等待期间滚动条锁在已绘制内容上，真正要读的是用户想去的那一处。
+    var top = clampTop(wantTop, count);
+    wantTop = top;
     var wrapping = wrapActive();
     var start, end, transformY, spacerH;
     if(wrapping){
@@ -1157,7 +1234,9 @@
         var anchor = Math.floor((top/maxScroll)*Math.max(0,count-1));
         if(anchor > count-1) anchor = count-1;
         if(anchor < 0) anchor = 0;
-        start = Math.max(0, anchor - BUFFER);
+        // 比例模式下渲染块就钉在视口顶上（transformY = top），
+        // 所以块的第一行必须正好是 anchor，否则内容会比滚动条低 BUFFER 行。
+        start = anchor;
         var acc = 0, e = anchor;
         while(e < count && acc < viewH){ acc += wrapBase ? wrapBase[e] : LINE_H; e++; }
         end = Math.min(count, e + BUFFER);
@@ -1179,7 +1258,11 @@
       var frac = raw - Math.floor(raw);
       start = Math.max(0, base - BUFFER);
       end = Math.min(count, start + viewLines + 2*BUFFER);
-      transformY = g.exact ? start*LINE_H : top - (BUFFER + frac)*LINE_H;
+      // 渲染块上方留了 BUFFER 行的余量，定位时要把这段高度减掉，
+      // 余量才刚好落在视口顶上。但文件开头那一段会被 clamp 到 0（余量并不存在），
+      // 这时要按实际差值算，不然开头的 BUFFER 行会被顶到视口外面去再也看不到。
+      var above = Math.min(BUFFER, base);
+      transformY = g.exact ? start*LINE_H : top - (above + frac)*LINE_H;
       spacerH = g.height;
     }
     if(end <= start){
@@ -1214,7 +1297,12 @@
     try { buf = await readViewport(file, from, to); }
     catch(e){ loadTipHide(); return; }
     if(token !== renderToken) return;      // 有更新的请求接手，提示由它负责关闭
-    if(!buf){ loadTipHide(); return; }
+    if(!buf){
+      // 读盘失败：回到已绘制内容的位置，状态保持一致（用户再滚一次即可重试）
+      loadTipHide();
+      wantTop = viewTop;
+      return;
+    }
 
     var text = decoder.decode(buf);
     var parts = text.split('\n');
@@ -1329,6 +1417,8 @@
       spacer.style.height = spacerH + 'px';
       spacer2.style.height = '0px';
     }
+    // 内容已经就位，滚动条跟着一起到位：等待期间它一直锁在上一处内容上
+    if(syncScrollBar()) scheduleRender();
     if(dirty) scheduleRender();   // 高度表变了，下一帧重排一次
 
     if(!firstPaintMs){ firstPaintMs = performance.now() - t0; }
@@ -1356,7 +1446,7 @@
     $('fileName').textContent = f.name;
     $('fileName').title = f.name;
     $('fileSize').textContent = fmtSize(f.size);
-    scrollArea.scrollTop = 0;
+    resetTop();
     linesEl.innerHTML = '';
     spacer.style.height = '0px';
     spacer2.style.height = '0px';
@@ -1404,16 +1494,17 @@
     var count = ready ? totalLines : offCount-1;
     if(!ready && n > count){
       pendingJump = n;
+      wantLine = n;
       setStatus('等待索引到第 ' + fmtNum(n) + ' 行后自动跳转…');
       return;
     }
-    scrollArea.scrollTop = lineToScroll(n, count);
-    scheduleRender();
+    wantLine = 0;
+    gotoTop(lineToScroll(n, count));
   }
 
   function currentTopLine(){
     var count = ready ? totalLines : Math.max(1, offCount-1);
-    return Math.floor(scrollToLine(scrollArea.scrollTop, count)) + 1;
+    return Math.floor(scrollToLine(viewTop, count)) + 1;
   }
 
   // 最小搜索：从当前行往后逐批扫描，命中即跳转高亮；再点一次找下一个
@@ -1473,8 +1564,8 @@
     if(found >= 0){
       searchFrom = found + 1;
       highlightLine = found;
-      scrollArea.scrollTop = lineToScroll(found+1, count);
-      scheduleRender();
+      wantLine = 0;
+      gotoTop(lineToScroll(found+1, count));
       setStatus('找到：第 ' + fmtNum(found+1) + ' 行 · 再点查找继续');
     } else {
       searchFrom = 0;
@@ -1677,8 +1768,9 @@
       el.title = '点击跳到主文件第 ' + fmtNum(d.line+1) + ' 行';
       el.onclick = function(){
         if(viewMode !== 'text') setView('text');
-        scrollArea.scrollTop = lineToScroll(d.line+1, offCount-1);
-        scheduleRender(); closeModal('compareModal');
+        wantLine = 0;
+        gotoTop(lineToScroll(d.line+1, offCount-1));
+        closeModal('compareModal');
         setStatus('已跳到差异行 ' + fmtNum(d.line+1));
       };
       $('diffList').appendChild(el);
@@ -1727,7 +1819,7 @@
       if(wrapMode){ wrapMode = false; $('wrap').checked = false; }
       wrapPrefix = null; wrapBase = null;
     }
-    scrollArea.scrollTop = 0;
+    resetTop();
     updateMarks(); scheduleRender();
     setStatus('编辑方式：' + (v === 'text' ? '文本' : v === 'hex' ? '十六进制' : '二进制'));
   }
@@ -1894,11 +1986,12 @@
   function scrollByLines(delta){
     if(!file || !delta) return;
     var count = viewRowCount();
-    var cur = scrollToLine(scrollArea.scrollTop, count);   // 当前顶部行（浮点，0-based）
+    // 用"想去的位置"算，而不是滚动条当前位置：连续快速滚动时位置会叠加，
+    // 而滚动条此刻还锁在已绘制内容上，不能拿它当基准。
+    var cur = scrollToLine(wantTop, count);                // 当前顶部行（浮点，0-based）
     var target = Math.round(cur) + delta;                  // 先吸附到整行，再按行增减
     target = Math.max(0, Math.min(count - 1, target));
-    scrollArea.scrollTop = lineToScroll(target + 1, count); // lineToScroll 用 1-based 行号
-    scheduleRender();
+    gotoTop(lineToScroll(target + 1, count));              // lineToScroll 用 1-based 行号
   }
   var wheelRemainder = 0;
   scrollArea.addEventListener('wheel', function(e){
@@ -1924,7 +2017,25 @@
     }
     scrollByLines(step);
   }, {passive:false});
-  scrollArea.addEventListener('scroll', scheduleRender, {passive:true});
+  // 接管滚动：等待读盘/解码期间，滚动条不许离开"已经画出来的内容"对应的位置。
+  // 用户拖动 -> 记下想去的位置 -> 滚动条弹回原位 -> 画好之后两者一起到位。
+  scrollArea.addEventListener('scroll', function(){
+    var cur = scrollArea.scrollTop;
+    if(selfTop !== null && Math.abs(cur - selfTop) < 0.5){
+      selfTop = null;                       // 程序自己写的（回弹 / 同步），不当成用户滑动
+      return;
+    }
+    selfTop = null;
+    if(Math.abs(cur - viewTop) < 0.5){
+      // 滚动条回到了已绘制内容的位置：用户自己滚回来了，取消还没画完的目标
+      if(Math.abs(wantTop - viewTop) > 0.5){ wantTop = viewTop; scheduleRender(); }
+      return;
+    }
+    wantLine = 0;                           // 用户自己滚了，之前记的目标行作废
+    wantTop = cur;                          // 记住用户想去的位置
+    lockToView();                           // 内容还没画出来，滚动条不许离开已绘制内容
+    scheduleRender();
+  }, {passive:true});
   var resizeTimer;
   window.addEventListener('resize', function(){
     clearTimeout(resizeTimer);
