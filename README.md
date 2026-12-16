@@ -32,8 +32,8 @@
 
 ### 直接下载（Release）
 
-- [Windows · kuaikai-v1.0.0-windows.msi](https://github.com/Shaksper/kuaikai/releases/download/v1.0.0/kuaikai-v1.0.0-windows.msi)
-- [macOS · kuaikai-v1.0.0-macos.dmg](https://github.com/Shaksper/kuaikai/releases/download/v1.0.0/kuaikai-v1.0.0-macos.dmg)
+- [Windows · kuaikai-v1.0.1-windows.msi](https://github.com/Shaksper/kuaikai/releases/download/v1.0.1/kuaikai-v1.0.1-windows.msi)
+- [macOS · kuaikai-v1.0.1-macos.dmg](https://github.com/Shaksper/kuaikai/releases/download/v1.0.1/kuaikai-v1.0.1-macos.dmg)
 
 全部版本见 [Releases 页面](https://github.com/Shaksper/kuaikai/releases)。
 
@@ -61,6 +61,11 @@ pake . --name 秒开文本 --use-local-file --targets dmg
 macOS 也可直接双击 `build-mac.command`，脚本会自动装好 Node / Rust / pake-cli 并生成 `.dmg`。
 
 改了 `fast-log-viewer.html` 后，记得同步更新 `index.html`（两者内容需一致）再打包。
+
+## 更新记录
+
+- **v1.0.1**：修复开启「自动换行」后打开 Markdown 等长行文档时页面错乱（空白、行被裁切、错行）。折行高度改用真实字体度量计算，折行块渲染由「绝对定位 + transform」改为「占位 + 正常流」，高度表按实测逐帧收敛；行索引未完成时勾选自动换行，索引结束后自动生效。
+- **v1.0.0**：首个公开版本。
 
 ## 已知限制
 
