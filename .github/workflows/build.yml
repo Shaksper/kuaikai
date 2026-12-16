@@ -45,7 +45,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: bash
         working-directory: .github/workflows/app
-        run: pake . --name 秒开文本 --use-local-file --json --targets msi > pake-result.json
+        run: pake . --name 秒开文本 --use-local-file --json --targets msi --installer-language zh-CN > pake-result.json
 
       - name: 打包 macOS DMG
         if: matrix.os == 'macos-latest'
