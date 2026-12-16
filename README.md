@@ -1,0 +1,59 @@
+# 秒开文本 KuaiKai
+
+一个用 [Pake](https://github.com/tw93/Pake)（Tauri + 系统 WebView）打包的轻量本地文本 / 日志查看器，打开大文件几乎不用等待。
+
+界面参考 Notepad++，但只保留看日志最常用的能力：多编码识别、十六进制查看、查找替换、文件比较、编码转换。
+
+## 功能
+
+- **秒开大文件**：分块读取 + 逐字节扫描建立行索引，配合虚拟滚动，100MB 级日志也能立刻打开并定位
+- **多编码支持**：UTF-8、GBK / GB2312、GB18030、Big5、Shift_JIS、EUC-JP、EUC-KR、KOI8-R、UTF-16 LE / BE、Windows-1252、US-ASCII，可自定义
+- **文本 / 十六进制 / 二进制**三种视图
+- **查找与替换**、**跳转到行**
+- **文件比较**（Ctrl+M）与**编码转换**（Ctrl+T）
+- **内置计算器**（F8，支持进制与位运算）
+- 支持**拖拽文件**打开、多标签页、Notepad++ 风格菜单
+
+## 目录结构
+
+```
+.github/
+  workflows/
+    build.yml            # GitHub Actions：Windows MSI + macOS DMG 自动打包
+    app/                 # 打包源目录
+      index.html         # 打包入口（与源文件一致）
+      fast-log-viewer.html   # 页面源文件
+      build-mac.command  # Mac 本地打包脚本
+      bench-fast-log-viewer.mjs  # 分块建行索引的性能基准
+打包说明.md                # 各种打包方式的详细说明
+```
+
+## 获取安装包
+
+1. 打开仓库的 **Actions** 页面，选择 **打包秒开文本 (Windows + macOS)**，点 **Run workflow**（推送到 `main` 也会自动触发）。
+2. 构建完成后，在该次运行页面底部 **Artifacts** 下载：
+   - `秒开文本-Windows` → 解压得到 `.msi`
+   - `秒开文本-macOS` → 解压得到 `.dmg`
+3. 双击安装即可。Windows 提示「未知发布者」时选「仍要运行」（没有代码签名证书的正常现象）。
+
+## 本地打包
+
+```bash
+npm install -g pake-cli
+cd .github/workflows/app
+
+# Windows（中文应用名需指定安装语言，否则 WiX 代码页报错）
+pake . --name 秒开文本 --use-local-file --targets msi --installer-language zh-CN
+
+# macOS
+pake . --name 秒开文本 --use-local-file --targets dmg
+```
+
+macOS 也可直接双击 `build-mac.command`，脚本会自动装好 Node / Rust / pake-cli 并生成 `.dmg`。
+
+改了 `fast-log-viewer.html` 后，记得同步更新 `index.html`（两者内容需一致）再打包。
+
+## 已知限制
+
+- 拖拽文件、大文件读取在打包后的桌面环境尚未实测，建议出包后先用大日志试一下。
+- 未做代码签名，系统可能提示未知发布者。
